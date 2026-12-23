@@ -1,0 +1,225 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'data/vesper_store.dart';
+import 'models/todo_models.dart';
+import 'screens/focus_screen.dart';
+import 'screens/lists_screen.dart';
+import 'screens/today_screen.dart';
+import 'screens/upcoming_screen.dart';
+import 'theme/vesper_theme.dart';
+import 'widgets/custom_bottom_nav.dart';
+import 'widgets/task_editor_sheet.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(VesperTheme.overlayStyle);
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+  final store = VesperStore()..init();
+  runApp(VesperApp(store: store));
+}
+
+class VesperApp extends StatelessWidget {
+  const VesperApp({super.key, required this.store});
+
+  final VesperStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Vesper — Minimal OLED Tasks',
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.dark,
+      darkTheme: VesperTheme.dark(),
+      builder: (context, child) {
+        if (!kIsWeb) return child ?? const SizedBox.shrink();
+        // Frame as a sleek mobile canvas when previewed on wide desktop web
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 520) {
+              return child ?? const SizedBox.shrink();
+            }
+            return ColoredBox(
+              color: VesperColors.backdrop,
+              child: Center(
+                child: Container(
+                  width: 416,
+                  height: (constraints.maxHeight - 28).clamp(640.0, 900.0),
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: VesperColors.oled,
+                    borderRadius: BorderRadius.circular(38),
+                    border: Border.all(
+                      color: VesperColors.hairlineStrong,
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.85),
+                        blurRadius: 48,
+                        offset: const Offset(0, 20),
+                      ),
+                    ],
+                  ),
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
+            );
+          },
+        );
+      },
+      home: VesperShell(store: store),
+    );
+  }
+}
+
+class VesperShell extends StatefulWidget {
+  const VesperShell({super.key, required this.store});
+
+  final VesperStore store;
+
+  @override
+  State<VesperShell> createState() => _VesperShellState();
+}
+
+class _VesperShellState extends State<VesperShell> {
+  int _tabIndex = 0;
+
+  void _startFocusOnTask(TodoTask task) {
+    widget.store.setActiveFocusTask(task.id);
+    setState(() => _tabIndex = 3);
+  }
+
+  void _openQuickAdd() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    showTaskEditorSheet(
+      context: context,
+      store: widget.store,
+      initialDueDate: _tabIndex == 0 ? today : null,
+      onStartFocus: _startFocusOnTask,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        if (!widget.store.initialized) {
+          return Scaffold(
+            backgroundColor: VesperColors.oled,
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'VESPER',
+                    style: VesperText.label(
+                      size: 13,
+                      letterSpacing: 4.0,
+                      color: VesperColors.amber,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: VesperColors.amberMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: VesperTheme.overlayStyle,
+          child: Scaffold(
+            backgroundColor: VesperColors.oled,
+            extendBody: true,
+            body: Stack(
+              children: [
+                // Subtle warm ambient top sheen on OLED canvas
+                Positioned(
+                  top: -120,
+                  left: -60,
+                  right: -60,
+                  height: 260,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(0.0, -0.35),
+                          radius: 0.95,
+                          colors: [
+                            VesperColors.amber.withValues(alpha: 0.065),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IndexedStack(
+                  index: _tabIndex,
+                  children: [
+                    TodayScreen(
+                      store: widget.store,
+                      onStartFocus: _startFocusOnTask,
+                    ),
+                    UpcomingScreen(
+                      store: widget.store,
+                      onStartFocus: _startFocusOnTask,
+                    ),
+                    ListsScreen(
+                      store: widget.store,
+                      onStartFocus: _startFocusOnTask,
+                    ),
+                    FocusScreen(store: widget.store),
+                  ],
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 112,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            VesperColors.oled.withValues(alpha: 0.0),
+                            VesperColors.oled.withValues(alpha: 0.78),
+                            VesperColors.oled,
+                          ],
+                          stops: const [0.0, 0.55, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: CustomBottomNav(
+                    currentIndex: _tabIndex,
+                    onSelectTab: (idx) => setState(() => _tabIndex = idx),
+                    onQuickAdd: _openQuickAdd,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

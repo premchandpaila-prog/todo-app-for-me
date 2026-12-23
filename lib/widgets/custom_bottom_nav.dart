@@ -1,0 +1,171 @@
+import 'dart:ui';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import '../theme/vesper_theme.dart';
+
+class CustomBottomNav extends StatelessWidget {
+  const CustomBottomNav({
+    super.key,
+    required this.currentIndex,
+    required this.onSelectTab,
+    required this.onQuickAdd,
+  });
+
+  final int currentIndex;
+  final ValueChanged<int> onSelectTab;
+  final VoidCallback onQuickAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPadding > 0 ? bottomPadding : 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(26),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Container(
+                  height: 62,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: VesperColors.surfaceElevated.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(
+                      color: VesperColors.hairlineStrong.withValues(alpha: 0.8),
+                      width: 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _NavItem(
+                        icon: Icons.wb_sunny_outlined,
+                        activeIcon: Icons.wb_sunny_rounded,
+                        label: 'Today',
+                        selected: currentIndex == 0,
+                        onTap: () => onSelectTab(0),
+                      ),
+                      _NavItem(
+                        icon: Icons.calendar_month_outlined,
+                        activeIcon: Icons.calendar_month_rounded,
+                        label: 'Upcoming',
+                        selected: currentIndex == 1,
+                        onTap: () => onSelectTab(1),
+                      ),
+                      _NavItem(
+                        icon: Icons.grid_view_outlined,
+                        activeIcon: Icons.grid_view_rounded,
+                        label: 'Lists',
+                        selected: currentIndex == 2,
+                        onTap: () => onSelectTab(2),
+                      ),
+                      _NavItem(
+                        icon: Icons.timelapse_outlined,
+                        activeIcon: Icons.timelapse_rounded,
+                        label: 'Focus',
+                        selected: currentIndex == 3,
+                        onTap: () => onSelectTab(3),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.mediumImpact();
+              onQuickAdd();
+            },
+            child: Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: VesperColors.amber,
+                boxShadow: [
+                  BoxShadow(
+                    color: VesperColors.amber.withValues(alpha: 0.28),
+                    blurRadius: 20,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.add_rounded,
+                color: VesperColors.oled,
+                size: 28,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        behavior: HitTestBehavior.opaque,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: selected ? VesperColors.amberSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                selected ? activeIcon : icon,
+                size: 20,
+                color: selected
+                    ? VesperColors.amberLight
+                    : VesperColors.textTertiary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: VesperText.sans(
+                size: 10.5,
+                weight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected
+                    ? VesperColors.textPrimary
+                    : VesperColors.textTertiary,
+                letterSpacing: 0.1,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
