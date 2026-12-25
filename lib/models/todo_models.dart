@@ -439,6 +439,9 @@ class TimeBlock {
   final List<String> completedDates;
   final DateTime createdAt;
 
+  static const int minDurationMinutes = 5;
+  static const int maxStartMinutes = 1440 - minDurationMinutes;
+
   int get endMinutes => (startMinutes + durationMinutes).clamp(0, 1440);
 
   static String dateKey(DateTime day) {
@@ -539,10 +542,10 @@ class TimeBlock {
     RecurrenceRule? recurrence,
     List<String>? completedDates,
   }) {
-    final nextStart = (startMinutes ?? this.startMinutes).clamp(0, 1425);
-    final maxDuration = (1440 - nextStart).clamp(15, 1440);
-    final nextDuration =
-        (durationMinutes ?? this.durationMinutes).clamp(15, maxDuration);
+    final nextStart = (startMinutes ?? this.startMinutes).clamp(0, maxStartMinutes);
+    final maxDuration = (1440 - nextStart).clamp(minDurationMinutes, 1440);
+    final nextDuration = (durationMinutes ?? this.durationMinutes)
+        .clamp(minDurationMinutes, maxDuration);
 
     return TimeBlock(
       id: id,
@@ -581,9 +584,12 @@ class TimeBlock {
 
   factory TimeBlock.fromJson(Map<String, dynamic> json) {
     final rawStart = (json['startMinutes'] as num?)?.toInt() ?? 540;
-    final start = rawStart.clamp(0, 1425);
+    final start = rawStart.clamp(0, maxStartMinutes);
     final rawDur = (json['durationMinutes'] as num?)?.toInt() ?? 60;
-    final dur = rawDur.clamp(15, (1440 - start).clamp(15, 1440));
+    final dur = rawDur.clamp(
+      minDurationMinutes,
+      (1440 - start).clamp(minDurationMinutes, 1440),
+    );
     final parsedDate =
         DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now();
     return TimeBlock(

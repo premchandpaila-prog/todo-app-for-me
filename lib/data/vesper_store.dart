@@ -612,17 +612,18 @@ class VesperStore extends ChangeNotifier {
     RecurrenceRule recurrence = RecurrenceRule.none,
   }) async {
     final normalizedDate = DateTime(date.year, date.month, date.day);
-    final snappedStart = TimeBlock.snapTo15(startMinutes);
-    final maxDur = (1440 - snappedStart).clamp(15, 1440);
-    final snappedDur = (((durationMinutes + 7.5) ~/ 15) * 15).clamp(15, maxDur);
+    final exactStart = startMinutes.clamp(0, TimeBlock.maxStartMinutes);
+    final maxDur = (1440 - exactStart).clamp(TimeBlock.minDurationMinutes, 1440);
+    final exactDur =
+        durationMinutes.clamp(TimeBlock.minDurationMinutes, maxDur);
 
     final block = TimeBlock(
       id: _uuid.v4(),
       title: title.trim(),
       notes: notes.trim(),
       date: normalizedDate,
-      startMinutes: snappedStart,
-      durationMinutes: snappedDur,
+      startMinutes: exactStart,
+      durationMinutes: exactDur,
       categoryId: categoryId,
       taskId: taskId,
       reminderMinutesBefore: reminderMinutesBefore,
@@ -672,11 +673,13 @@ class VesperStore extends ChangeNotifier {
     if (source == null) return null;
 
     var nextStart = source.endMinutes;
-    if (nextStart + 15 > 1440) {
-      nextStart = (source.startMinutes - source.durationMinutes).clamp(0, 1425);
+    if (nextStart + TimeBlock.minDurationMinutes > 1440) {
+      nextStart = (source.startMinutes - source.durationMinutes)
+          .clamp(0, TimeBlock.maxStartMinutes);
     }
-    final maxDur = (1440 - nextStart).clamp(15, 1440);
-    final nextDur = source.durationMinutes.clamp(15, maxDur);
+    final maxDur = (1440 - nextStart).clamp(TimeBlock.minDurationMinutes, 1440);
+    final nextDur =
+        source.durationMinutes.clamp(TimeBlock.minDurationMinutes, maxDur);
 
     return addTimeBlock(
       title: source.title,

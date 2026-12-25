@@ -53,6 +53,8 @@ class _TimeBlockEditorSheet extends StatefulWidget {
 class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   late final TextEditingController _titleCtrl;
   late final TextEditingController _notesCtrl;
+  late final TextEditingController _customHoursCtrl;
+  late final TextEditingController _customMinsCtrl;
 
   late DateTime _date;
   late int _startMinutes;
@@ -61,6 +63,8 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   String? _linkedTaskId;
   int? _reminderMinutesBefore;
   late RecurrenceRule _recurrence;
+  bool _showCustomDuration = false;
+  bool _titleError = false;
 
   static const List<int> _quickDurations = <int>[15, 30, 45, 60, 90, 120];
   static const List<int?> _reminderOptions = <int?>[
@@ -74,6 +78,9 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   ];
 
   bool get _isEditing => widget.existingBlock != null;
+  int get _maxDurationMinutes =>
+      (1440 - _startMinutes).clamp(TimeBlock.minDurationMinutes, 1440);
+  bool get _isCustomDuration => !_quickDurations.contains(_durationMinutes);
 
   @override
   void initState() {
@@ -90,20 +97,29 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
           );
 
     if (b != null) {
-      _startMinutes = b.startMinutes;
-      _durationMinutes = b.durationMinutes;
+      _startMinutes = b.startMinutes.clamp(0, TimeBlock.maxStartMinutes);
+      _durationMinutes = b.durationMinutes
+          .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
     } else if (widget.initialStartMinutes != null) {
-      _startMinutes = TimeBlock.snapTo15(widget.initialStartMinutes!);
-      final maxDur = (1440 - _startMinutes).clamp(15, 1440);
-      _durationMinutes =
-          (widget.initialDurationMinutes ?? 60).clamp(15, maxDur);
+      _startMinutes =
+          widget.initialStartMinutes!.clamp(0, TimeBlock.maxStartMinutes);
+      _durationMinutes = (widget.initialDurationMinutes ?? 60)
+          .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
     } else {
       final now = DateTime.now();
       final nextSlot = TimeBlock.snapTo15(now.hour * 60 + now.minute + 15);
-      _startMinutes = nextSlot.clamp(0, 1380);
-      final maxDur = (1440 - _startMinutes).clamp(15, 1440);
-      _durationMinutes = (widget.initialDurationMinutes ?? 60).clamp(15, maxDur);
+      _startMinutes = nextSlot.clamp(0, TimeBlock.maxStartMinutes);
+      _durationMinutes = (widget.initialDurationMinutes ?? 60)
+          .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
     }
+
+    _customHoursCtrl = TextEditingController(
+      text: (_durationMinutes ~/ 60).toString(),
+    );
+    _customMinsCtrl = TextEditingController(
+      text: (_durationMinutes % 60).toString(),
+    );
+    _showCustomDuration = _isCustomDuration;
 
     _categoryId = b?.categoryId ??
         (widget.store.categories.isNotEmpty
@@ -118,10 +134,44 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   void dispose() {
     _titleCtrl.dispose();
     _notesCtrl.dispose();
+    _customHoursCtrl.dispose();
+    _customMinsCtrl.dispose();
     super.dispose();
   }
 
   int get _endMinutes => (_startMinutes + _durationMinutes).clamp(0, 1440);
+
+  void _syncCustomDurationFields() {
+    final h = (_durationMinutes ~/ 60).toString();
+    final m = (_durationMinutes % 60).toString();
+    if (_customHoursCtrl.text != h) {
+      _customHoursCtrl.text = h;
+    }
+    if (_customMinsCtrl.text != m) {
+      _customMinsCtrl.text = m;
+    }
+  }
+
+  void _setDuration(int minutes, {bool syncFields = true}) {
+    final clamped =
+        minutes.clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
+    setState(() {
+      _durationMinutes = clamped;
+      if (syncFields) {
+        _syncCustomDurationFields();
+      }
+    });
+  }
+
+  void _applyCustomInputs() {
+    final hours = int.tryParse(_customHoursCtrl.text.trim()) ?? 0;
+    final mins = int.tryParse(_customMinsCtrl.text.trim()) ?? 0;
+    final total = (hours * 60 + mins)
+        .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
+    setState(() {
+      _durationMinutes = total;
+    });
+  }
 
   String _reminderOptionLabel(int? minutes) {
     if (minutes == null) return 'None';
@@ -153,19 +203,19 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     final picked = await showTimePicker(context: context, initialTime: initial);
     if (picked == null) return;
     HapticFeedback.selectionClick();
-    final rawMinutes = picked.hour * 60 + picked.minute;
-    final snapped = TimeBlock.snapTo15(rawMinutes);
+    final rawMinutes =
+        (picked.hour * 60 + picked.minute).clamp(0, TimeBlock.maxStartMinutes);
     setState(() {
-      _startMinutes = snapped;
-      final maxDur = (1440 - _startMinutes).clamp(15, 1440);
-      if (_durationMinutes > maxDur) {
-        _durationMinutes = maxDur;
+      _startMinutes = rawMinutes;
+      if (_durationMinutes > _maxDurationMinutes) {
+        _durationMinutes = _maxDurationMinutes;
+        _syncCustomDurationFields();
       }
     });
   }
 
   Future<void> _pickEndTime() async {
-    final currentEnd = _endMinutes >= 1440 ? 1425 : _endMinutes;
+    final currentEnd = _endMinutes >= 1440 ? 1439 : _endMinutes;
     final initial = TimeOfDay(
       hour: (currentEnd ~/ 60).clamp(0, 23),
       minute: currentEnd % 60,
@@ -175,16 +225,27 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     HapticFeedback.selectionClick();
     var endMins = picked.hour * 60 + picked.minute;
     if (endMins == 0) endMins = 1440;
-    final snappedEnd = endMins == 1440
-        ? 1440
-        : (((endMins + 7.5) ~/ 15) * 15).clamp(15, 1440);
+    if (endMins <= _startMinutes) {
+      setState(() {
+        _durationMinutes = TimeBlock.minDurationMinutes;
+        _syncCustomDurationFields();
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(milliseconds: 2200),
+          content: Text(
+            'End time must be after start time — set to minimum 5m duration.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
-      if (snappedEnd <= _startMinutes) {
-        _durationMinutes = 15;
-      } else {
-        _durationMinutes =
-            (snappedEnd - _startMinutes).clamp(15, 1440 - _startMinutes);
-      }
+      _durationMinutes = (endMins - _startMinutes)
+          .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
+      _syncCustomDurationFields();
     });
   }
 
@@ -354,6 +415,14 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) {
       HapticFeedback.vibrate();
+      setState(() => _titleError = true);
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(milliseconds: 1800),
+          content: Text('Please enter a title for this time block.'),
+        ),
+      );
       return;
     }
     HapticFeedback.mediumImpact();
@@ -415,7 +484,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     HapticFeedback.lightImpact();
     await widget.store.toggleTimeBlockCompleted(
       widget.existingBlock!.id,
-      widget.selectedDate,
+      _date,
     );
     if (mounted) Navigator.of(context).pop();
   }
@@ -445,8 +514,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final linkedTask = widget.store.taskById(_linkedTaskId);
-    final isDone =
-        _isEditing && widget.existingBlock!.isCompletedOn(widget.selectedDate);
+    final isDone = _isEditing && widget.existingBlock!.isCompletedOn(_date);
     final overlaps = widget.store.findOverlapsForCandidate(
       date: _date,
       startMinutes: _startMinutes,
@@ -569,6 +637,11 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                 controller: _titleCtrl,
                 autofocus: !_isEditing,
                 textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) {
+                  if (_titleError) {
+                    setState(() => _titleError = false);
+                  }
+                },
                 style: VesperText.sans(
                   size: 19,
                   weight: FontWeight.w600,
@@ -580,7 +653,9 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                   hintStyle: VesperText.sans(
                     size: 19,
                     weight: FontWeight.w400,
-                    color: VesperColors.textTertiary,
+                    color: _titleError
+                        ? VesperColors.terracotta.withValues(alpha: 0.85)
+                        : VesperColors.textTertiary,
                   ),
                   filled: false,
                   contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -589,6 +664,17 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                   focusedBorder: InputBorder.none,
                 ),
               ),
+              if (_titleError)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    'Title is required',
+                    style: VesperText.sans(
+                      size: 11.5,
+                      color: VesperColors.terracotta,
+                    ),
+                  ),
+                ),
 
               // Notes input
               TextField(
@@ -730,53 +816,182 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: _quickDurations.map((mins) {
-                    final maxDur = (1440 - _startMinutes).clamp(15, 1440);
-                    final enabled = mins <= maxDur;
-                    final selected = _durationMinutes == mins;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onTap: enabled
-                            ? () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _durationMinutes = mins);
-                              }
-                            : null,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? VesperColors.amberSoftStrong
-                                : VesperColors.surfaceElevated,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: selected
-                                  ? VesperColors.amber.withValues(alpha: 0.55)
-                                  : VesperColors.hairline,
+                  children: [
+                    ..._quickDurations.map((mins) {
+                      final enabled = mins <= _maxDurationMinutes;
+                      final selected =
+                          !_showCustomDuration && _durationMinutes == mins;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GestureDetector(
+                          onTap: enabled
+                              ? () {
+                                  HapticFeedback.selectionClick();
+                                  _showCustomDuration = false;
+                                  _setDuration(mins);
+                                }
+                              : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
                             ),
-                          ),
-                          child: Text(
-                            TimeBlock.formatDuration(mins),
-                            style: VesperText.mono(
-                              size: 11.5,
-                              color: !enabled
-                                  ? VesperColors.textDisabled
-                                  : selected
-                                      ? VesperColors.amberLight
-                                      : VesperColors.textSecondary,
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? VesperColors.amberSoftStrong
+                                  : VesperColors.surfaceElevated,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: selected
+                                    ? VesperColors.amber.withValues(alpha: 0.55)
+                                    : VesperColors.hairline,
+                              ),
+                            ),
+                            child: Text(
+                              TimeBlock.formatDuration(mins),
+                              style: VesperText.mono(
+                                size: 11.5,
+                                color: !enabled
+                                    ? VesperColors.textDisabled
+                                    : selected
+                                        ? VesperColors.amberLight
+                                        : VesperColors.textSecondary,
+                              ),
                             ),
                           ),
                         ),
+                      );
+                    }),
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _showCustomDuration = !_showCustomDuration;
+                          _syncCustomDurationFields();
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (_showCustomDuration || _isCustomDuration)
+                              ? VesperColors.amberSoftStrong
+                              : VesperColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: (_showCustomDuration || _isCustomDuration)
+                                ? VesperColors.amber.withValues(alpha: 0.55)
+                                : VesperColors.hairline,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              size: 13,
+                              color: (_showCustomDuration || _isCustomDuration)
+                                  ? VesperColors.amberLight
+                                  : VesperColors.textSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Custom',
+                              style: VesperText.mono(
+                                size: 11.5,
+                                color:
+                                    (_showCustomDuration || _isCustomDuration)
+                                        ? VesperColors.amberLight
+                                        : VesperColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ],
                 ),
               ),
+              if (_showCustomDuration) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: VesperColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: VesperColors.amber.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'CUSTOM DURATION',
+                            style: VesperText.label(
+                              size: 9.5,
+                              letterSpacing: 1.0,
+                              color: VesperColors.amber,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Min 5m · 1m step',
+                            style: VesperText.sans(
+                              size: 10.5,
+                              color: VesperColors.textTertiary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CustomUnitInput(
+                              label: 'Hours',
+                              controller: _customHoursCtrl,
+                              onDecrement: () {
+                                HapticFeedback.selectionClick();
+                                _setDuration(_durationMinutes - 60);
+                              },
+                              onIncrement: () {
+                                HapticFeedback.selectionClick();
+                                _setDuration(_durationMinutes + 60);
+                              },
+                              onChanged: (_) => _applyCustomInputs(),
+                              onSubmitted: (_) => _syncCustomDurationFields(),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _CustomUnitInput(
+                              label: 'Minutes',
+                              controller: _customMinsCtrl,
+                              onDecrement: () {
+                                HapticFeedback.selectionClick();
+                                _setDuration(_durationMinutes - 1);
+                              },
+                              onIncrement: () {
+                                HapticFeedback.selectionClick();
+                                _setDuration(_durationMinutes + 1);
+                              },
+                              onChanged: (_) => _applyCustomInputs(),
+                              onSubmitted: (_) => _syncCustomDurationFields(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               // Live overlap warning
               if (overlaps.isNotEmpty) ...[
@@ -1097,3 +1312,120 @@ class _SelectorTile extends StatelessWidget {
     );
   }
 }
+
+class _CustomUnitInput extends StatelessWidget {
+  const _CustomUnitInput({
+    required this.label,
+    required this.controller,
+    required this.onDecrement,
+    required this.onIncrement,
+    required this.onChanged,
+    required this.onSubmitted,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final VoidCallback onDecrement;
+  final VoidCallback onIncrement;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: VesperColors.surfaceBase,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: VesperColors.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text(
+              label.toUpperCase(),
+              style: VesperText.label(
+                size: 8.5,
+                letterSpacing: 0.9,
+                color: VesperColors.textTertiary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              _StepperIconButton(
+                icon: Icons.remove_rounded,
+                onTap: onDecrement,
+              ),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(2),
+                  ],
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
+                  style: VesperText.mono(
+                    size: 14,
+                    weight: FontWeight.w600,
+                    color: VesperColors.textPrimary,
+                  ),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(vertical: 4),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                  ),
+                ),
+              ),
+              _StepperIconButton(
+                icon: Icons.add_rounded,
+                onTap: onIncrement,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepperIconButton extends StatelessWidget {
+  const _StepperIconButton({
+    required this.icon,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: VesperColors.surfaceElevated,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 28,
+          height: 28,
+          child: Icon(
+            icon,
+            size: 16,
+            color: VesperColors.amberLight,
+          ),
+        ),
+      ),
+    );
+  }
+}
+

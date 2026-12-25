@@ -152,17 +152,16 @@ class _TimelineViewState extends State<TimelineView> {
     if (_activeBlockId == null || _isResizing) return;
     final dy = details.globalPosition.dy - _dragStartDy;
     final deltaMins = (dy / _hourHeight) * 60.0;
-    final maxStart = (1440 - _dragOriginDuration).clamp(0, 1425);
-    final snappedStart =
-        TimeBlock.snapTo15((_dragOriginStart + deltaMins).round())
-            .clamp(0, maxStart);
+    final maxStart =
+        (1440 - _dragOriginDuration).clamp(0, TimeBlock.maxStartMinutes);
+    final nextStart = (_dragOriginStart + deltaMins).round().clamp(0, maxStart);
 
-    if (snappedStart != _lastHapticMinute) {
+    if (nextStart != _lastHapticMinute) {
       HapticFeedback.selectionClick();
-      _lastHapticMinute = snappedStart;
+      _lastHapticMinute = nextStart;
     }
     setState(() {
-      _previewStartMinutes = snappedStart;
+      _previewStartMinutes = nextStart;
     });
   }
 
@@ -177,13 +176,7 @@ class _TimelineViewState extends State<TimelineView> {
     if (nextStart == null || nextStart == block.startMinutes) return;
     HapticFeedback.lightImpact();
 
-    if (block.recurrence == RecurrenceRule.none) {
-      await widget.store.updateTimeBlock(block.copyWith(startMinutes: nextStart));
-    } else {
-      await widget.store.updateTimeBlock(
-        block.copyWith(startMinutes: nextStart),
-      );
-    }
+    await widget.store.updateTimeBlock(block.copyWith(startMinutes: nextStart));
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -214,16 +207,17 @@ class _TimelineViewState extends State<TimelineView> {
     if (_activeBlockId == null || !_isResizing) return;
     final dy = details.globalPosition.dy - _dragStartDy;
     final deltaMins = (dy / _hourHeight) * 60.0;
-    final maxDur = (1440 - _dragOriginStart).clamp(15, 1440);
+    final maxDur =
+        (1440 - _dragOriginStart).clamp(TimeBlock.minDurationMinutes, 1440);
     final rawDur = (_dragOriginDuration + deltaMins).round();
-    final snappedDur = (((rawDur + 7.5) ~/ 15) * 15).clamp(15, maxDur);
+    final nextDur = rawDur.clamp(TimeBlock.minDurationMinutes, maxDur);
 
-    if (snappedDur != _lastHapticMinute) {
+    if (nextDur != _lastHapticMinute) {
       HapticFeedback.selectionClick();
-      _lastHapticMinute = snappedDur;
+      _lastHapticMinute = nextDur;
     }
     setState(() {
-      _previewDurationMinutes = snappedDur;
+      _previewDurationMinutes = nextDur;
     });
   }
 
