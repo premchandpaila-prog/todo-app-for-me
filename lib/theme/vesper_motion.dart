@@ -114,10 +114,13 @@ class _VesperPressableState extends State<VesperPressable> {
   }
 }
 
-/// State-preserving tab switcher that animates between tabs using GPU opacity
-/// and subtle horizontal slide transforms without rebuilding offscreen scroll
-/// positions or causing flicker/overlap.
-class VesperTabSwitcher extends StatelessWidget {
+/// State-preserving tab switcher that animates smoothly between tabs using GPU
+/// opacity and subtle horizontal slide while keeping scroll positions intact.
+///
+/// Crucially, [TickerMode] is applied *inside* the transition widgets so
+/// switching away from a tab never freezes its own fade-out animation, and
+/// inactive tabs are strictly hidden once the transition completes.
+class VesperTabSwitcher extends StatefulWidget {
   const VesperTabSwitcher({
     super.key,
     required this.index,
@@ -128,34 +131,105 @@ class VesperTabSwitcher extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    final dur = VesperMotion.duration(context, VesperMotion.normal);
-    return Stack(
-      fit: StackFit.expand,
-      children: List<Widget>.generate(children.length, (i) {
-        final active = i == index;
-        final slideOffset = active
-            ? Offset.zero
-            : Offset(i < index ? -0.025 : 0.025, 0);
+  State<VesperTabSwitcher> createState() => _VesperTabSwitcherState();
+}
 
-        return IgnorePointer(
-          ignoring: !active,
-          child: TickerMode(
-            enabled: active,
-            child: AnimatedOpacity(
-              opacity: active ? 1.0 : 0.0,
-              duration: dur,
-              curve: active ? VesperMotion.enter : VesperMotion.exit,
-              child: AnimatedSlide(
-                offset: slideOffset,
-                duration: dur,
-                curve: VesperMotion.standard,
-                child: RepaintBoundary(child: children[i]),
+class _VesperTabSwitcherState extends State<VesperTabSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late int _currentIndex;
+  int? _previousIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.index;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: VesperMotion.fast,
+      value: 1.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _previousIndex != null) {
+          setState(() => _previousIndex = null);
+        }
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant VesperTabSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index != _currentIndex) {
+      final dur = VesperMotion.duration(context, VesperMotion.fast);
+      _previousIndex = _currentIndex;
+      _currentIndex = widget.index;
+      if (dur == Duration.zero) {
+        _previousIndex = null;
+        _ctrl.value = 1.0;
+      } else {
+        _ctrl.duration = dur;
+        _ctrl.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prev = _previousIndex;
+    final movingForward = prev == null || _currentIndex >= prev;
+
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final tEnter = VesperMotion.enter.transform(_ctrl.value);
+        final tExit = 1.0 - VesperMotion.exit.transform(_ctrl.value);
+
+        return Stack(
+          fit: StackFit.expand,
+          children: List<Widget>.generate(widget.children.length, (i) {
+            final isCurrent = i == _currentIndex;
+            final isPrevious = prev != null && i == prev && _ctrl.value < 1.0;
+            final isVisible = isCurrent || isPrevious;
+
+            double opacity;
+            Offset offset;
+            if (isCurrent) {
+              opacity = tEnter;
+              final dx = (1.0 - tEnter) * (movingForward ? 0.03 : -0.03);
+              offset = Offset(dx, 0);
+            } else if (isPrevious) {
+              opacity = tExit;
+              final dx = (1.0 - tExit) * (movingForward ? -0.025 : 0.025);
+              offset = Offset(dx, 0);
+            } else {
+              opacity = 0.0;
+              offset = Offset.zero;
+            }
+
+            return Offstage(
+              offstage: !isVisible,
+              child: IgnorePointer(
+                ignoring: !isCurrent,
+                child: Opacity(
+                  opacity: opacity.clamp(0.0, 1.0),
+                  child: FractionalTranslation(
+                    translation: offset,
+                    child: TickerMode(
+                      enabled: isCurrent,
+                      child: RepaintBoundary(child: widget.children[i]),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          }),
         );
-      }),
+      },
     );
   }
 }

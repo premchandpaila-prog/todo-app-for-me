@@ -295,21 +295,29 @@ void main() {
     expect(reloaded.habitById(created.id), isNotNull);
   });
 
-  testWidgets('VesperApp navigates cleanly to Habits tab with mascot & heatmap',
+  testWidgets('VesperApp navigates cleanly across all tabs without overlap',
       (WidgetTester tester) async {
     final store = VesperStore();
     await store.init();
 
     await tester.pumpWidget(VesperApp(store: store));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Habits'), findsWidgets);
-    await tester.tap(find.text('Habits').last);
-    await tester.pump(const Duration(milliseconds: 400));
+    // Walk every tab rapidly and assert inactive tabs become strictly offstage
+    for (final tabLabel in const ['Plan', 'Lists', 'Focus', 'Habits']) {
+      await tester.tap(find.text(tabLabel).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+    }
 
+    // Only Habits should remain visible on screen — Focus/Lists/Plan/Today must be offstage
     expect(find.text('CONSISTENCY'), findsOneWidget);
     expect(find.text('STREAK'), findsOneWidget);
     expect(find.text('LONGEST'), findsOneWidget);
+    expect(find.text('DEEP WORK'), findsNothing);
+    expect(find.text('ORGANIZE'), findsNothing);
+    expect(find.text('Upcoming'), findsNothing);
     await tester.drag(find.text('STREAK'), const Offset(0, -450));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('CONSISTENCY HEATMAP'), findsOneWidget);
