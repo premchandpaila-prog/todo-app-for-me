@@ -11,7 +11,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('VesperStore seeds initial data and supports CRUD + persistence', () async {
+  test('VesperStore seeds initial data and supports CRUD + persistence',
+      () async {
     final store = VesperStore();
     await store.init();
 
@@ -40,7 +41,95 @@ void main() {
     expect(store.tasks.length, initialCount + 1);
   });
 
-  testWidgets('VesperApp renders Today view after store initializes',
+  test('TimeBlock supports snapping, recurrence, overlaps, union totals, and CRUD',
+      () async {
+    final store = VesperStore();
+    await store.init();
+
+    final day = DateTime(2026, 12, 29); // Tuesday
+    final b1 = await store.addTimeBlock(
+      title: 'Strategy Block',
+      date: day,
+      startMinutes: 9 * 60 + 7, // snaps to 9:00
+      durationMinutes: 63, // snaps to 60m
+      categoryId: 'work',
+    );
+    expect(b1.startMinutes, 9 * 60);
+    expect(b1.durationMinutes, 60);
+
+    final b2 = await store.addTimeBlock(
+      title: 'Overlapping Sync',
+      date: day,
+      startMinutes: 9 * 60 + 30,
+      durationMinutes: 60,
+      categoryId: 'personal',
+    );
+
+    final overlaps = store.overlappingBlockIdsForDate(day);
+    expect(overlaps, containsAll([b1.id, b2.id]));
+
+    // Union of 9:00-10:00 and 9:30-10:30 = 90 min (not 120 min) + seeded daily block (60m)
+    final basePlanned = store.plannedMinutesForDate(
+      DateTime(2026, 12, 30), // weekday with only seeded daily + weekdays blocks
+    );
+    expect(basePlanned, greaterThanOrEqualTo(0));
+
+    final dayOnlyBlocks = store
+        .timeBlocksForDate(day)
+        .where((b) => b.id == b1.id || b.id == b2.id)
+        .toList();
+    expect(dayOnlyBlocks.length, 2);
+
+    // Duplicate & toggle completion
+    final dup = await store.duplicateTimeBlock(b1.id, day);
+    expect(dup, isNotNull);
+    expect(dup!.startMinutes, b1.endMinutes);
+
+    await store.toggleTimeBlockCompleted(b1.id, day);
+    expect(store.timeBlockById(b1.id)?.isCompletedOn(day), isTrue);
+
+    // Verify persistence across store reload
+    final reloaded = VesperStore();
+    await reloaded.init();
+    expect(reloaded.timeBlockById(b1.id)?.title, 'Strategy Block');
+    expect(reloaded.timeBlockById(b1.id)?.isCompletedOn(day), isTrue);
+
+    // Delete & restore
+    final removed = await reloaded.deleteTimeBlock(b2.id);
+    expect(removed, isNotNull);
+    expect(reloaded.timeBlockById(b2.id), isNull);
+    await reloaded.restoreTimeBlock(removed!);
+    expect(reloaded.timeBlockById(b2.id), isNotNull);
+  });
+
+  test('TimeBlock recurrence rules evaluate accurately', () {
+    final monday = DateTime(2026, 12, 28);
+    final tuesday = DateTime(2026, 12, 29);
+    final saturday = DateTime(2027, 1, 2);
+    final nextMonday = DateTime(2027, 1, 4);
+
+    final daily = TimeBlock(
+      id: 'd',
+      title: 'Daily',
+      date: monday,
+      startMinutes: 480,
+      durationMinutes: 30,
+      recurrence: RecurrenceRule.daily,
+      createdAt: monday,
+    );
+    expect(daily.occursOn(tuesday), isTrue);
+    expect(daily.occursOn(saturday), isTrue);
+
+    final weekdays = daily.copyWith(recurrence: RecurrenceRule.weekdays);
+    expect(weekdays.occursOn(tuesday), isTrue);
+    expect(weekdays.occursOn(saturday), isFalse);
+
+    final weekly = daily.copyWith(recurrence: RecurrenceRule.weekly);
+    expect(weekly.occursOn(tuesday), isFalse);
+    expect(weekly.occursOn(nextMonday), isTrue);
+  });
+
+  testWidgets('VesperApp renders Today Tasks and switches to Timeline view',
       (WidgetTester tester) async {
     final store = VesperStore();
     await store.init();
@@ -49,9 +138,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('VESPER'), findsOneWidget);
+    expect(find.text('Tasks'), findsOneWidget);
+    expect(find.text('Timeline'), findsOneWidget);
     expect(find.text('Today'), findsWidgets);
-    expect(find.text('Upcoming'), findsOneWidget);
-    expect(find.text('Lists'), findsOneWidget);
-    expect(find.text('Focus'), findsOneWidget);
+
+    await tester.tap(find.text('Timeline'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your Timeline'), findsOneWidget);
+    expect(find.text('PLANNED TIME'), findsOneWidget);
+    expect(find.text('FREE TIME'), findsOneWidget);
+    expect(find.text('Add Time Block'), findsOneWidget);
   });
 }

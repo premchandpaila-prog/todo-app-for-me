@@ -8,16 +8,29 @@ import '../widgets/daily_progress_ring.dart';
 import '../widgets/filter_sort_sheet.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
+import '../widgets/timeline_view.dart';
+
+enum TodayViewMode { tasks, timeline }
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
     super.key,
     required this.store,
     required this.onStartFocus,
+    this.onStartFocusBlock,
+    this.mode = TodayViewMode.tasks,
+    this.onModeChanged,
+    this.timelineDate,
+    this.onTimelineDateChanged,
   });
 
   final VesperStore store;
   final ValueChanged<TodoTask> onStartFocus;
+  final ValueChanged<TimeBlock>? onStartFocusBlock;
+  final TodayViewMode mode;
+  final ValueChanged<TodayViewMode>? onModeChanged;
+  final DateTime? timelineDate;
+  final ValueChanged<DateTime>? onTimelineDateChanged;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -31,6 +44,52 @@ class _TodayScreenState extends State<TodayScreen> {
   TaskViewFilter _filter = const TaskViewFilter();
   bool _showCompletedSection = false;
   bool _showOverdueSection = true;
+  late DateTime _localTimelineDate;
+  late TodayViewMode _localMode;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _localTimelineDate = DateTime(now.year, now.month, now.day);
+    _localMode = widget.mode;
+  }
+
+  TodayViewMode get _activeMode =>
+      widget.onModeChanged != null ? widget.mode : _localMode;
+
+  DateTime get _activeTimelineDate =>
+      widget.timelineDate ?? _localTimelineDate;
+
+  void _setMode(TodayViewMode mode) {
+    if (_activeMode == mode) return;
+    HapticFeedback.selectionClick();
+    if (widget.onModeChanged != null) {
+      widget.onModeChanged!(mode);
+    } else {
+      setState(() => _localMode = mode);
+    }
+  }
+
+  void _setTimelineDate(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
+    if (widget.onTimelineDateChanged != null) {
+      widget.onTimelineDateChanged!(normalized);
+    } else {
+      setState(() => _localTimelineDate = normalized);
+    }
+  }
+
+  void _handleStartFocusBlock(TimeBlock block) {
+    if (widget.onStartFocusBlock != null) {
+      widget.onStartFocusBlock!(block);
+      return;
+    }
+    final linked = widget.store.taskById(block.taskId);
+    if (linked != null) {
+      widget.onStartFocus(linked);
+    }
+  }
 
   @override
   void dispose() {
@@ -124,32 +183,31 @@ class _TodayScreenState extends State<TodayScreen> {
     final doneToday = store.todayCompletedCount;
     final progress = totalToday == 0 ? 0.0 : doneToday / totalToday;
 
+    final isTimeline = _activeMode == TodayViewMode.timeline;
+
     return SafeArea(
       bottom: false,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        slivers: [
-          // Editorial Header
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Text(
-                        'VESPER',
-                        style: VesperText.label(
-                          size: 11,
-                          letterSpacing: 2.2,
-                          color: VesperColors.amber,
-                        ),
+      child: Column(
+        children: [
+          // Shared top header & segmented switch
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      'VESPER',
+                      style: VesperText.label(
+                        size: 11,
+                        letterSpacing: 2.2,
+                        color: VesperColors.amber,
                       ),
-                      const Spacer(),
+                    ),
+                    const Spacer(),
+                    if (!isTimeline) ...[
                       _HeaderIconButton(
                         icon: _searchOpen
                             ? Icons.close_rounded
@@ -172,47 +230,110 @@ class _TodayScreenState extends State<TodayScreen> {
                         active: _filter.hasActiveFilters,
                         onTap: _openFilterSheet,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _greeting(),
-                              style: VesperText.serif(
-                                size: 38,
-                                letterSpacing: -0.6,
-                                height: 1.02,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${DateFormat('EEEE, MMMM d').format(now)} · ${todayActive.length} left',
-                              style: VesperText.sans(
-                                size: 13,
-                                color: VesperColors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                    ] else
                       DailyProgressRing(
                         progress: progress,
                         label: '$doneToday/$totalToday',
-                        size: 50,
-                        strokeWidth: 2.8,
+                        size: 38,
+                        strokeWidth: 2.4,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Sleek Tasks | Timeline segmented control
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: VesperColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(color: VesperColors.hairline),
+                  ),
+                  child: Row(
+                    children: [
+                      _TodaySegmentTab(
+                        label: 'Tasks',
+                        icon: Icons.check_circle_outline_rounded,
+                        selected: !isTimeline,
+                        onTap: () => _setMode(TodayViewMode.tasks),
+                      ),
+                      _TodaySegmentTab(
+                        label: 'Timeline',
+                        icon: Icons.view_timeline_outlined,
+                        selected: isTimeline,
+                        onTap: () => _setMode(TodayViewMode.timeline),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
+
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: child,
+              ),
+              child: isTimeline
+                  ? TimelineView(
+                      key: const ValueKey('today_timeline_view'),
+                      store: store,
+                      selectedDate: _activeTimelineDate,
+                      onSelectedDateChanged: _setTimelineDate,
+                      onStartFocus: _handleStartFocusBlock,
+                    )
+                  : CustomScrollView(
+                      key: const ValueKey('today_tasks_view'),
+                      physics: const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
+                      slivers: [
+                        // Editorial Greeting Header
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _greeting(),
+                                        style: VesperText.serif(
+                                          size: 38,
+                                          letterSpacing: -0.6,
+                                          height: 1.02,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '${DateFormat('EEEE, MMMM d').format(now)} · ${todayActive.length} left',
+                                        style: VesperText.sans(
+                                          size: 13,
+                                          color: VesperColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                DailyProgressRing(
+                                  progress: progress,
+                                  label: '$doneToday/$totalToday',
+                                  size: 50,
+                                  strokeWidth: 2.8,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
 
           // Expandable search bar
           SliverToBoxAdapter(
@@ -496,7 +617,70 @@ class _TodayScreenState extends State<TodayScreen> {
           ],
 
           const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                      ],
+                    ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _TodaySegmentTab extends StatelessWidget {
+  const _TodaySegmentTab({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? VesperColors.surfaceRaised : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+            border: selected
+                ? Border.all(color: VesperColors.hairlineStrong)
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: selected
+                    ? VesperColors.amberLight
+                    : VesperColors.textTertiary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: VesperText.sans(
+                  size: 12.5,
+                  weight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? VesperColors.textPrimary
+                      : VesperColors.textTertiary,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

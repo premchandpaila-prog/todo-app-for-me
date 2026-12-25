@@ -11,6 +11,7 @@ class VesperStore extends ChangeNotifier {
   static const String _categoriesKey = 'vesper_categories_v1';
   static const String _focusKey = 'vesper_focus_sessions_v1';
   static const String _settingsKey = 'vesper_settings_v1';
+  static const String _timeBlocksKey = 'vesper_time_blocks_v1';
 
   final Uuid _uuid = const Uuid();
   SharedPreferences? _prefs;
@@ -18,6 +19,7 @@ class VesperStore extends ChangeNotifier {
   List<TodoTask> _tasks = [];
   List<TaskCategory> _categories = [];
   List<FocusSessionRecord> _focusSessions = [];
+  List<TimeBlock> _timeBlocks = [];
   bool _initialized = false;
 
   // Focus Timer preferences
@@ -35,6 +37,7 @@ class VesperStore extends ChangeNotifier {
   List<TaskCategory> get categories => List.unmodifiable(_categories);
   List<FocusSessionRecord> get focusSessions =>
       List.unmodifiable(_focusSessions);
+  List<TimeBlock> get timeBlocks => List.unmodifiable(_timeBlocks);
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -42,6 +45,7 @@ class VesperStore extends ChangeNotifier {
     final tasksJson = _prefs?.getString(_tasksKey);
     final focusJson = _prefs?.getString(_focusKey);
     final settingsJson = _prefs?.getString(_settingsKey);
+    final timeBlocksJson = _prefs?.getString(_timeBlocksKey);
 
     if (settingsJson != null) {
       final map = jsonDecode(settingsJson) as Map<String, dynamic>;
@@ -63,8 +67,17 @@ class VesperStore extends ChangeNotifier {
             .map((e) => FocusSessionRecord.fromJson(e as Map<String, dynamic>))
             .toList();
       }
+      if (timeBlocksJson != null) {
+        _timeBlocks = (jsonDecode(timeBlocksJson) as List<dynamic>)
+            .map((e) => TimeBlock.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } else {
+        _seedInitialTimeBlocks();
+        await _persistTimeBlocks();
+      }
     } else {
       _seedInitialData();
+      _seedInitialTimeBlocks();
       await _persistAll();
     }
 
@@ -234,6 +247,65 @@ class VesperStore extends ChangeNotifier {
     ];
   }
 
+  void _seedInitialTimeBlocks() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final roadmapTask = _tasks.isNotEmpty ? _tasks.first : null;
+    final runTask = _tasks.length > 1 ? _tasks[1] : null;
+    final elenaTask = _tasks.length > 2 ? _tasks[2] : null;
+
+    _timeBlocks = [
+      TimeBlock(
+        id: _uuid.v4(),
+        title: roadmapTask?.title ?? 'Deep Focus — Q1 Roadmap',
+        notes: 'Uninterrupted strategy and slide polish session.',
+        date: today,
+        startMinutes: 9 * 60,
+        durationMinutes: 90,
+        categoryId: 'work',
+        taskId: roadmapTask?.id,
+        reminderMinutesBefore: 15,
+        createdAt: now.subtract(const Duration(hours: 12)),
+      ),
+      TimeBlock(
+        id: _uuid.v4(),
+        title: elenaTask?.title ?? 'Review design tokens with Elena',
+        notes: 'Confirm OLED contrast and amber accent hierarchy.',
+        date: today,
+        startMinutes: 11 * 60,
+        durationMinutes: 45,
+        categoryId: 'work',
+        taskId: elenaTask?.id,
+        reminderMinutesBefore: 10,
+        createdAt: now.subtract(const Duration(hours: 10)),
+      ),
+      TimeBlock(
+        id: _uuid.v4(),
+        title: 'Quiet Reading & Reflection',
+        notes: 'Two chapters away from screens.',
+        date: today,
+        startMinutes: 14 * 60,
+        durationMinutes: 60,
+        categoryId: 'reading',
+        recurrence: RecurrenceRule.daily,
+        createdAt: now.subtract(const Duration(days: 1)),
+      ),
+      TimeBlock(
+        id: _uuid.v4(),
+        title: runTask?.title ?? 'Evening 5 km tempo run',
+        notes: 'Park loop warmup, steady pace finish.',
+        date: today,
+        startMinutes: 18 * 60 + 30,
+        durationMinutes: 60,
+        categoryId: 'wellness',
+        taskId: runTask?.id,
+        reminderMinutesBefore: 30,
+        recurrence: RecurrenceRule.weekdays,
+        createdAt: now.subtract(const Duration(hours: 8)),
+      ),
+    ];
+  }
+
   Future<void> _persistTasks() async {
     await _prefs?.setString(
       _tasksKey,
@@ -267,12 +339,20 @@ class VesperStore extends ChangeNotifier {
     );
   }
 
+  Future<void> _persistTimeBlocks() async {
+    await _prefs?.setString(
+      _timeBlocksKey,
+      jsonEncode(_timeBlocks.map((b) => b.toJson()).toList()),
+    );
+  }
+
   Future<void> _persistAll() async {
     await Future.wait([
       _persistTasks(),
       _persistCategories(),
       _persistFocus(),
       _persistSettings(),
+      _persistTimeBlocks(),
     ]);
   }
 
@@ -610,4 +690,198 @@ class VesperStore extends ChangeNotifier {
     notifyListeners();
     await _persistSettings();
   }
+
+  // Time Blocking queries & calculations
+  TimeBlock? timeBlockById(String? id) {
+    if (id == null) return null;
+    for (final block in _timeBlocks) {
+      if (block.id == id) return block;
+    }
+    return null;
+  }
+
+  List<TimeBlock> timeBlocksForDate(DateTime date) {
+    final matching = _timeBlocks.where((b) => b.occursOn(date)).toList();
+    matching.sort((a, b) {
+      final startCmp = a.startMinutes.compareTo(b.startMinutes);
+      if (startCmp != 0) return startCmp;
+      return b.durationMinutes.compareTo(a.durationMinutes);
+    });
+    return matching;
+  }
+
+  /// Calculates merged planned minutes for [date] so overlapping blocks
+  /// are never double-counted.
+  int plannedMinutesForDate(DateTime date) {
+    final blocks = timeBlocksForDate(date);
+    if (blocks.isEmpty) return 0;
+
+    final intervals = blocks
+        .map((b) => <int>[b.startMinutes, b.endMinutes])
+        .toList()
+      ..sort((a, b) => a[0].compareTo(b[0]));
+
+    var total = 0;
+    var curStart = intervals.first[0];
+    var curEnd = intervals.first[1];
+
+    for (var i = 1; i < intervals.length; i++) {
+      final nextStart = intervals[i][0];
+      final nextEnd = intervals[i][1];
+      if (nextStart <= curEnd) {
+        if (nextEnd > curEnd) curEnd = nextEnd;
+      } else {
+        total += curEnd - curStart;
+        curStart = nextStart;
+        curEnd = nextEnd;
+      }
+    }
+    total += curEnd - curStart;
+    return total.clamp(0, 1440);
+  }
+
+  int freeMinutesForDate(DateTime date) {
+    return (1440 - plannedMinutesForDate(date)).clamp(0, 1440);
+  }
+
+  Set<String> overlappingBlockIdsForDate(DateTime date) {
+    final blocks = timeBlocksForDate(date);
+    final ids = <String>{};
+    for (var i = 0; i < blocks.length; i++) {
+      for (var j = i + 1; j < blocks.length; j++) {
+        if (blocks[i].overlapsWith(blocks[j])) {
+          ids.add(blocks[i].id);
+          ids.add(blocks[j].id);
+        }
+      }
+    }
+    return ids;
+  }
+
+  List<TimeBlock> findOverlapsForCandidate({
+    required DateTime date,
+    required int startMinutes,
+    required int durationMinutes,
+    String? excludeId,
+  }) {
+    final candidate = TimeBlock(
+      id: excludeId ?? '__candidate__',
+      title: '',
+      date: date,
+      startMinutes: startMinutes,
+      durationMinutes: durationMinutes,
+      createdAt: DateTime.now(),
+    );
+    return timeBlocksForDate(date)
+        .where((b) => b.id != excludeId && candidate.overlapsWith(b))
+        .toList();
+  }
+
+  // TimeBlock CRUD
+  Future<TimeBlock> addTimeBlock({
+    required String title,
+    String notes = '',
+    required DateTime date,
+    required int startMinutes,
+    required int durationMinutes,
+    String categoryId = 'work',
+    String? taskId,
+    int? reminderMinutesBefore,
+    RecurrenceRule recurrence = RecurrenceRule.none,
+  }) async {
+    final normalizedDate = DateTime(date.year, date.month, date.day);
+    final snappedStart = TimeBlock.snapTo15(startMinutes);
+    final maxDur = (1440 - snappedStart).clamp(15, 1440);
+    final snappedDur = (((durationMinutes + 7.5) ~/ 15) * 15).clamp(15, maxDur);
+
+    final block = TimeBlock(
+      id: _uuid.v4(),
+      title: title.trim(),
+      notes: notes.trim(),
+      date: normalizedDate,
+      startMinutes: snappedStart,
+      durationMinutes: snappedDur,
+      categoryId: categoryId,
+      taskId: taskId,
+      reminderMinutesBefore: reminderMinutesBefore,
+      recurrence: recurrence,
+      createdAt: DateTime.now(),
+    );
+    _timeBlocks.add(block);
+    notifyListeners();
+    await _persistTimeBlocks();
+    return block;
+  }
+
+  Future<void> updateTimeBlock(TimeBlock updated) async {
+    final idx = _timeBlocks.indexWhere((b) => b.id == updated.id);
+    if (idx == -1) return;
+    _timeBlocks[idx] = updated;
+    notifyListeners();
+    await _persistTimeBlocks();
+  }
+
+  Future<void> toggleTimeBlockCompleted(String blockId, DateTime date) async {
+    final idx = _timeBlocks.indexWhere((b) => b.id == blockId);
+    if (idx == -1) return;
+    final current = _timeBlocks[idx];
+
+    if (current.recurrence == RecurrenceRule.none) {
+      _timeBlocks[idx] = current.copyWith(isCompleted: !current.isCompleted);
+    } else {
+      final key = TimeBlock.dateKey(date);
+      final nextDates = List<String>.from(current.completedDates);
+      if (nextDates.contains(key)) {
+        nextDates.remove(key);
+      } else {
+        nextDates.add(key);
+      }
+      _timeBlocks[idx] = current.copyWith(completedDates: nextDates);
+    }
+    notifyListeners();
+    await _persistTimeBlocks();
+  }
+
+  Future<TimeBlock?> duplicateTimeBlock(
+    String blockId,
+    DateTime targetDate,
+  ) async {
+    final source = timeBlockById(blockId);
+    if (source == null) return null;
+
+    var nextStart = source.endMinutes;
+    if (nextStart + 15 > 1440) {
+      nextStart = (source.startMinutes - source.durationMinutes).clamp(0, 1425);
+    }
+    final maxDur = (1440 - nextStart).clamp(15, 1440);
+    final nextDur = source.durationMinutes.clamp(15, maxDur);
+
+    return addTimeBlock(
+      title: source.title,
+      notes: source.notes,
+      date: targetDate,
+      startMinutes: nextStart,
+      durationMinutes: nextDur,
+      categoryId: source.categoryId,
+      taskId: source.taskId,
+      reminderMinutesBefore: source.reminderMinutesBefore,
+      recurrence: RecurrenceRule.none,
+    );
+  }
+
+  Future<TimeBlock?> deleteTimeBlock(String blockId) async {
+    final idx = _timeBlocks.indexWhere((b) => b.id == blockId);
+    if (idx == -1) return null;
+    final removed = _timeBlocks.removeAt(idx);
+    notifyListeners();
+    await _persistTimeBlocks();
+    return removed;
+  }
+
+  Future<void> restoreTimeBlock(TimeBlock block) async {
+    _timeBlocks.add(block);
+    notifyListeners();
+    await _persistTimeBlocks();
+  }
 }
+

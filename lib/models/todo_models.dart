@@ -367,3 +367,243 @@ class FocusSessionRecord {
             DateTime.now(),
       );
 }
+
+enum RecurrenceRule {
+  none,
+  daily,
+  weekdays,
+  weekly;
+
+  String get label {
+    switch (this) {
+      case RecurrenceRule.none:
+        return 'Once';
+      case RecurrenceRule.daily:
+        return 'Daily';
+      case RecurrenceRule.weekdays:
+        return 'Weekdays';
+      case RecurrenceRule.weekly:
+        return 'Weekly';
+    }
+  }
+
+  String get shortLabel {
+    switch (this) {
+      case RecurrenceRule.none:
+        return 'Once';
+      case RecurrenceRule.daily:
+        return 'Daily';
+      case RecurrenceRule.weekdays:
+        return 'Mon–Fri';
+      case RecurrenceRule.weekly:
+        return 'Weekly';
+    }
+  }
+
+  static RecurrenceRule fromName(String? value) {
+    return RecurrenceRule.values.firstWhere(
+      (r) => r.name == value,
+      orElse: () => RecurrenceRule.none,
+    );
+  }
+}
+
+class TimeBlock {
+  const TimeBlock({
+    required this.id,
+    required this.title,
+    this.notes = '',
+    required this.date,
+    required this.startMinutes,
+    required this.durationMinutes,
+    this.categoryId = 'work',
+    this.taskId,
+    this.isCompleted = false,
+    this.reminderMinutesBefore,
+    this.recurrence = RecurrenceRule.none,
+    this.completedDates = const [],
+    required this.createdAt,
+  });
+
+  final String id;
+  final String title;
+  final String notes;
+  final DateTime date;
+  final int startMinutes;
+  final int durationMinutes;
+  final String categoryId;
+  final String? taskId;
+  final bool isCompleted;
+  final int? reminderMinutesBefore;
+  final RecurrenceRule recurrence;
+  final List<String> completedDates;
+  final DateTime createdAt;
+
+  int get endMinutes => (startMinutes + durationMinutes).clamp(0, 1440);
+
+  static String dateKey(DateTime day) {
+    final y = day.year.toString().padLeft(4, '0');
+    final m = day.month.toString().padLeft(2, '0');
+    final d = day.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static int snapTo15(int minutes) {
+    final snapped = ((minutes + 7.5) ~/ 15) * 15;
+    return snapped.clamp(0, 1425);
+  }
+
+  static String formatMinutes(int totalMinutes) {
+    final clamped = totalMinutes.clamp(0, 1440);
+    if (clamped == 1440) return '12:00 AM';
+    final hour24 = clamped ~/ 60;
+    final minute = clamped % 60;
+    final period = hour24 >= 12 ? 'PM' : 'AM';
+    final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+    return '$hour12:${minute.toString().padLeft(2, '0')} $period';
+  }
+
+  static String formatHourLabel(int hour24) {
+    if (hour24 == 0) return '12 AM';
+    if (hour24 < 12) return '$hour24 AM';
+    if (hour24 == 12) return '12 PM';
+    return '${hour24 - 12} PM';
+  }
+
+  static String formatDuration(int minutes) {
+    if (minutes <= 0) return '0m';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (h == 0) return '${m}m';
+    if (m == 0) return '${h}h';
+    return '${h}h ${m}m';
+  }
+
+  String get timeRangeLabel =>
+      '${formatMinutes(startMinutes)} – ${formatMinutes(endMinutes)}';
+
+  String get durationLabel => formatDuration(durationMinutes);
+
+  String? get reminderLabel {
+    final r = reminderMinutesBefore;
+    if (r == null) return null;
+    if (r == 0) return 'At start';
+    if (r < 60) return '${r}m before';
+    return '${r ~/ 60}h before';
+  }
+
+  bool occursOn(DateTime day) {
+    final targetDay = DateTime(day.year, day.month, day.day);
+    final baseDay = DateTime(date.year, date.month, date.day);
+    if (targetDay.isBefore(baseDay)) return false;
+
+    switch (recurrence) {
+      case RecurrenceRule.none:
+        return targetDay.year == baseDay.year &&
+            targetDay.month == baseDay.month &&
+            targetDay.day == baseDay.day;
+      case RecurrenceRule.daily:
+        return true;
+      case RecurrenceRule.weekdays:
+        return targetDay.weekday >= DateTime.monday &&
+            targetDay.weekday <= DateTime.friday;
+      case RecurrenceRule.weekly:
+        return targetDay.weekday == baseDay.weekday;
+    }
+  }
+
+  bool isCompletedOn(DateTime day) {
+    if (recurrence == RecurrenceRule.none) {
+      return isCompleted;
+    }
+    return completedDates.contains(dateKey(day));
+  }
+
+  bool overlapsWith(TimeBlock other) {
+    if (other.id == id) return false;
+    return startMinutes < other.endMinutes && other.startMinutes < endMinutes;
+  }
+
+  TimeBlock copyWith({
+    String? title,
+    String? notes,
+    DateTime? date,
+    int? startMinutes,
+    int? durationMinutes,
+    String? categoryId,
+    String? taskId,
+    bool clearTaskId = false,
+    bool? isCompleted,
+    int? reminderMinutesBefore,
+    bool clearReminder = false,
+    RecurrenceRule? recurrence,
+    List<String>? completedDates,
+  }) {
+    final nextStart = (startMinutes ?? this.startMinutes).clamp(0, 1425);
+    final maxDuration = (1440 - nextStart).clamp(15, 1440);
+    final nextDuration =
+        (durationMinutes ?? this.durationMinutes).clamp(15, maxDuration);
+
+    return TimeBlock(
+      id: id,
+      title: title ?? this.title,
+      notes: notes ?? this.notes,
+      date: date ?? this.date,
+      startMinutes: nextStart,
+      durationMinutes: nextDuration,
+      categoryId: categoryId ?? this.categoryId,
+      taskId: clearTaskId ? null : (taskId ?? this.taskId),
+      isCompleted: isCompleted ?? this.isCompleted,
+      reminderMinutesBefore: clearReminder
+          ? null
+          : (reminderMinutesBefore ?? this.reminderMinutesBefore),
+      recurrence: recurrence ?? this.recurrence,
+      completedDates: completedDates ?? this.completedDates,
+      createdAt: createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'notes': notes,
+        'date': DateTime(date.year, date.month, date.day).toIso8601String(),
+        'startMinutes': startMinutes,
+        'durationMinutes': durationMinutes,
+        'categoryId': categoryId,
+        'taskId': taskId,
+        'isCompleted': isCompleted,
+        'reminderMinutesBefore': reminderMinutesBefore,
+        'recurrence': recurrence.name,
+        'completedDates': completedDates,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory TimeBlock.fromJson(Map<String, dynamic> json) {
+    final rawStart = (json['startMinutes'] as num?)?.toInt() ?? 540;
+    final start = rawStart.clamp(0, 1425);
+    final rawDur = (json['durationMinutes'] as num?)?.toInt() ?? 60;
+    final dur = rawDur.clamp(15, (1440 - start).clamp(15, 1440));
+    final parsedDate =
+        DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now();
+    return TimeBlock(
+      id: json['id'] as String,
+      title: json['title'] as String? ?? 'Time Block',
+      notes: json['notes'] as String? ?? '',
+      date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+      startMinutes: start,
+      durationMinutes: dur,
+      categoryId: json['categoryId'] as String? ?? 'work',
+      taskId: json['taskId'] as String?,
+      isCompleted: json['isCompleted'] as bool? ?? false,
+      reminderMinutesBefore: (json['reminderMinutesBefore'] as num?)?.toInt(),
+      recurrence: RecurrenceRule.fromName(json['recurrence'] as String?),
+      completedDates: (json['completedDates'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+

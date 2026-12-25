@@ -10,6 +10,7 @@ import 'screens/upcoming_screen.dart';
 import 'theme/vesper_theme.dart';
 import 'widgets/custom_bottom_nav.dart';
 import 'widgets/task_editor_sheet.dart';
+import 'widgets/time_block_editor_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -87,13 +88,40 @@ class VesperShell extends StatefulWidget {
 
 class _VesperShellState extends State<VesperShell> {
   int _tabIndex = 0;
+  TodayViewMode _todayMode = TodayViewMode.tasks;
+  late DateTime _timelineDate;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _timelineDate = DateTime(now.year, now.month, now.day);
+  }
 
   void _startFocusOnTask(TodoTask task) {
     widget.store.setActiveFocusTask(task.id);
     setState(() => _tabIndex = 3);
   }
 
+  void _startFocusOnBlock(TimeBlock block) {
+    if (block.taskId != null && widget.store.taskById(block.taskId) != null) {
+      widget.store.setActiveFocusTask(block.taskId);
+    } else {
+      widget.store.setActiveFocusTask(null);
+    }
+    setState(() => _tabIndex = 3);
+  }
+
   void _openQuickAdd() {
+    if (_tabIndex == 0 && _todayMode == TodayViewMode.timeline) {
+      showTimeBlockEditorSheet(
+        context: context,
+        store: widget.store,
+        selectedDate: _timelineDate,
+        onStartFocus: _startFocusOnBlock,
+      );
+      return;
+    }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     showTaskEditorSheet(
@@ -173,6 +201,12 @@ class _VesperShellState extends State<VesperShell> {
                     TodayScreen(
                       store: widget.store,
                       onStartFocus: _startFocusOnTask,
+                      onStartFocusBlock: _startFocusOnBlock,
+                      mode: _todayMode,
+                      onModeChanged: (m) => setState(() => _todayMode = m),
+                      timelineDate: _timelineDate,
+                      onTimelineDateChanged: (d) =>
+                          setState(() => _timelineDate = d),
                     ),
                     UpcomingScreen(
                       store: widget.store,
