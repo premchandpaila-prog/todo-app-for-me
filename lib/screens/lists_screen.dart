@@ -240,50 +240,90 @@ class ListsScreen extends StatelessWidget {
             ),
           ),
 
-          // Category Grid
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            sliver: SliverGrid.builder(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.24,
-              ),
-              itemCount: store.categories.length,
-              itemBuilder: (context, index) {
-                final cat = store.categories[index];
-                final active = store.activeCountForCategory(cat.id);
-                final total = store.totalCountForCategory(cat.id);
-                final done = store.completedCountForCategory(cat.id);
-                final ratio = total == 0 ? 0.0 : done / total;
-                return _CategoryCard(
-                  category: cat,
-                  activeCount: active,
-                  totalCount: total,
-                  progress: ratio,
-                  onTap: () => _openSmartView(
-                    context,
-                    title: cat.name,
-                    subtitle: '$active active · $done done',
-                    accent: cat.color,
-                    defaultCategoryId: cat.id,
-                    loader: () => store.queryTasks(
-                      categoryId: cat.id,
-                      sort: TaskSort.manual,
+          // Category Grid or Empty State
+          if (store.categories.isEmpty)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+                decoration: BoxDecoration(
+                  color: VesperColors.surfaceBase,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: VesperColors.hairline),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.grid_view_outlined,
+                      size: 28,
+                      color: VesperColors.amberMuted,
                     ),
-                  ),
-                  onLongPress: () => _showCategoryEditor(context, existing: cat),
-                );
-              },
+                    const SizedBox(height: 12),
+                    Text(
+                      'No lists yet',
+                      style: VesperText.serif(size: 24),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Tap New list above to organize tasks by project or area.',
+                      textAlign: TextAlign.center,
+                      style: VesperText.sans(
+                        size: 13,
+                        color: VesperColors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.24,
+                ),
+                itemCount: store.categories.length,
+                itemBuilder: (context, index) {
+                  final cat = store.categories[index];
+                  final active = store.activeCountForCategory(cat.id);
+                  final total = store.totalCountForCategory(cat.id);
+                  final done = store.completedCountForCategory(cat.id);
+                  final ratio = total == 0 ? 0.0 : done / total;
+                  return _CategoryCard(
+                    category: cat,
+                    activeCount: active,
+                    totalCount: total,
+                    progress: ratio,
+                    onTap: () => _openSmartView(
+                      context,
+                      title: cat.name,
+                      subtitle: '$active active · $done done',
+                      accent: cat.color,
+                      defaultCategoryId: cat.id,
+                      loader: () => store.queryTasks(
+                        categoryId: cat.id,
+                        sort: TaskSort.manual,
+                      ),
+                    ),
+                    onLongPress: () =>
+                        _showCategoryEditor(context, existing: cat),
+                  );
+                },
+              ),
             ),
-          ),
 
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(22, 16, 22, 112),
               child: Text(
-                'Long-press any list to rename, change its tone, or remove it.',
+                store.categories.isEmpty
+                    ? ''
+                    : 'Long-press any list or open it to edit or delete.',
                 style: VesperText.sans(
                   size: 12,
                   color: VesperColors.textDisabled,
@@ -496,6 +536,53 @@ class _CollectionDetailPage extends StatelessWidget {
               ),
             ),
             actions: [
+              if (defaultCategoryId != null) ...[
+                IconButton(
+                  tooltip: 'Edit list',
+                  onPressed: () {
+                    final cat = store.categories.firstWhere(
+                      (c) => c.id == defaultCategoryId,
+                      orElse: () => store.categoryById(defaultCategoryId!),
+                    );
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => _CategoryEditorSheet(
+                        store: store,
+                        existing: cat,
+                        onDeleted: () {
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                      ),
+                    );
+                  },
+                  icon: const Icon(
+                    Icons.edit_outlined,
+                    size: 19,
+                    color: VesperColors.textSecondary,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Delete list',
+                  onPressed: () async {
+                    final cat = store.categories.firstWhere(
+                      (c) => c.id == defaultCategoryId,
+                      orElse: () => store.categoryById(defaultCategoryId!),
+                    );
+                    final confirmed =
+                        await _confirmDeleteCategory(context, cat);
+                    if (!confirmed) return;
+                    await store.deleteCategory(cat.id);
+                    if (context.mounted) Navigator.of(context).pop();
+                  },
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    size: 20,
+                    color: VesperColors.terracotta,
+                  ),
+                ),
+              ],
               if (showClearCompleted && items.isNotEmpty)
                 TextButton(
                   onPressed: () async {
@@ -638,11 +725,68 @@ class _CollectionDetailPage extends StatelessWidget {
   }
 }
 
+Future<bool> _confirmDeleteCategory(
+  BuildContext context,
+  TaskCategory category,
+) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: VesperColors.surfaceElevated,
+      title: Text(
+        'Delete "${category.name}"?',
+        style: VesperText.sans(
+          size: 17,
+          weight: FontWeight.w600,
+          color: VesperColors.textPrimary,
+        ),
+      ),
+      content: Text(
+        'Tasks, timeline events, and habits in this list will be kept and reassigned safely.',
+        style: VesperText.sans(
+          size: 13.5,
+          color: VesperColors.textSecondary,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(
+            'Cancel',
+            style: VesperText.sans(
+              size: 13.5,
+              weight: FontWeight.w500,
+              color: VesperColors.textSecondary,
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(
+            'Delete',
+            style: VesperText.sans(
+              size: 13.5,
+              weight: FontWeight.w700,
+              color: VesperColors.terracotta,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  return result == true;
+}
+
 class _CategoryEditorSheet extends StatefulWidget {
-  const _CategoryEditorSheet({required this.store, this.existing});
+  const _CategoryEditorSheet({
+    required this.store,
+    this.existing,
+    this.onDeleted,
+  });
 
   final VesperStore store;
   final TaskCategory? existing;
+  final VoidCallback? onDeleted;
 
   @override
   State<_CategoryEditorSheet> createState() => _CategoryEditorSheetState();
@@ -652,6 +796,7 @@ class _CategoryEditorSheetState extends State<_CategoryEditorSheet> {
   late final TextEditingController _nameCtrl;
   late String _selectedHex;
   late String _selectedIcon;
+  String? _errorText;
 
   bool get _isEditing => widget.existing != null;
 
@@ -672,7 +817,11 @@ class _CategoryEditorSheetState extends State<_CategoryEditorSheet> {
 
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
-    if (name.isEmpty) return;
+    if (name.isEmpty) {
+      HapticFeedback.vibrate();
+      setState(() => _errorText = 'Please enter a list name');
+      return;
+    }
     HapticFeedback.mediumImpact();
     if (_isEditing) {
       await widget.store.updateCategory(
@@ -692,11 +841,22 @@ class _CategoryEditorSheetState extends State<_CategoryEditorSheet> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  Future<void> _delete() async {
+    if (!_isEditing) return;
+    final confirmed = await _confirmDeleteCategory(context, widget.existing!);
+    if (!confirmed || !mounted) return;
+    HapticFeedback.heavyImpact();
+    await widget.store.deleteCategory(widget.existing!.id);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    widget.onDeleted?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Container(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, bottomInset + 24),
+      margin: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 32),
       decoration: const BoxDecoration(
         color: VesperColors.surfaceBase,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -706,143 +866,157 @@ class _CategoryEditorSheetState extends State<_CategoryEditorSheet> {
           right: BorderSide(color: VesperColors.hairline),
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: VesperColors.hairlineStrong,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                _isEditing ? 'EDIT LIST' : 'NEW LIST',
-                style: VesperText.label(
-                  size: 11,
-                  letterSpacing: 1.5,
-                  color: VesperColors.amber,
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: VesperColors.hairlineStrong,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (_isEditing && widget.store.categories.length > 1)
-                IconButton(
-                  onPressed: () async {
-                    await widget.store.deleteCategory(widget.existing!.id);
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                  icon: const Icon(
-                    Icons.delete_outline_rounded,
-                    color: VesperColors.terracotta,
-                    size: 20,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _nameCtrl,
-            autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            style: VesperText.sans(
-              size: 17,
-              weight: FontWeight.w600,
-            ),
-            decoration: const InputDecoration(hintText: 'List name'),
-          ),
-          const SizedBox(height: 18),
-          Text('TONE', style: VesperText.label(size: 10.5)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: VesperColors.categoryPalette.map((c) {
-              final hex = VesperColors.colorToHex(c);
-              final selected = _selectedHex == hex;
-              return GestureDetector(
-                onTap: () => setState(() => _selectedHex = hex),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c,
-                    border: selected
-                        ? Border.all(color: VesperColors.textPrimary, width: 2.5)
-                        : null,
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 18),
-          Text('ICON', style: VesperText.label(size: 10.5)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: VesperIcons.byKey.entries.map((e) {
-              final selected = _selectedIcon == e.key;
-              final color = VesperColors.hexToColor(_selectedHex);
-              return GestureDetector(
-                onTap: () => setState(() => _selectedIcon = e.key),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? color.withValues(alpha: 0.18)
-                        : VesperColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: selected
-                          ? color.withValues(alpha: 0.55)
-                          : VesperColors.hairline,
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Text(
+                    _isEditing ? 'EDIT LIST' : 'NEW LIST',
+                    style: VesperText.label(
+                      size: 11,
+                      letterSpacing: 1.5,
+                      color: VesperColors.amber,
                     ),
                   ),
-                  child: Icon(
-                    e.value,
-                    size: 19,
-                    color: selected ? color : VesperColors.textSecondary,
+                  const Spacer(),
+                  if (_isEditing)
+                    IconButton(
+                      tooltip: 'Delete list',
+                      onPressed: _delete,
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: VesperColors.terracotta,
+                        size: 20,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _nameCtrl,
+                autofocus: !_isEditing,
+                textCapitalization: TextCapitalization.words,
+                onChanged: (_) {
+                  if (_errorText != null) setState(() => _errorText = null);
+                },
+                onSubmitted: (_) => _save(),
+                style: VesperText.sans(
+                  size: 17,
+                  weight: FontWeight.w600,
+                ),
+                decoration: InputDecoration(
+                  hintText: 'List name',
+                  errorText: _errorText,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text('TONE', style: VesperText.label(size: 10.5)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: VesperColors.categoryPalette.map((c) {
+                  final hex = VesperColors.colorToHex(c);
+                  final selected = _selectedHex == hex;
+                  return GestureDetector(
+                    onTap: () => setState(() => _selectedHex = hex),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: c,
+                        border: selected
+                            ? Border.all(
+                                color: VesperColors.textPrimary,
+                                width: 2.5,
+                              )
+                            : null,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 18),
+              Text('ICON', style: VesperText.label(size: 10.5)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: VesperIcons.byKey.entries.map((e) {
+                  final selected = _selectedIcon == e.key;
+                  final color = VesperColors.hexToColor(_selectedHex);
+                  return GestureDetector(
+                    onTap: () => setState(() => _selectedIcon = e.key),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? color.withValues(alpha: 0.18)
+                            : VesperColors.surfaceElevated,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: selected
+                              ? color.withValues(alpha: 0.55)
+                              : VesperColors.hairline,
+                        ),
+                      ),
+                      child: Icon(
+                        e.value,
+                        size: 19,
+                        color: selected ? color : VesperColors.textSecondary,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: _save,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: VesperColors.amber,
+                    foregroundColor: const Color(0xFF171B10),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                  ),
+                  child: Text(
+                    _isEditing ? 'Save List' : 'Create List',
+                    style: VesperText.sans(
+                      size: 14.5,
+                      weight: FontWeight.w700,
+                      color: const Color(0xFF171B10),
+                    ),
                   ),
                 ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 22),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
-              onPressed: _save,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: VesperColors.amber,
-                foregroundColor: VesperColors.oled,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15),
-                ),
               ),
-              child: Text(
-                _isEditing ? 'Save List' : 'Create List',
-                style: VesperText.sans(
-                  size: 14.5,
-                  weight: FontWeight.w700,
-                  color: VesperColors.oled,
-                ),
-              ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

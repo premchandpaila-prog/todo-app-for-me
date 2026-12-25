@@ -59,326 +59,53 @@ class VesperStore extends ChangeNotifier {
       dailyFocusGoalMinutes = map['dailyFocusGoalMinutes'] as int? ?? 90;
     }
 
-    if (categoriesJson != null && tasksJson != null) {
+    if (categoriesJson != null) {
       _categories = (jsonDecode(categoriesJson) as List<dynamic>)
           .map((e) => TaskCategory.fromJson(e as Map<String, dynamic>))
           .toList();
+    } else {
+      _categories = [];
+      await _persistCategories();
+    }
+
+    if (tasksJson != null) {
       _tasks = (jsonDecode(tasksJson) as List<dynamic>)
           .map((e) => TodoTask.fromJson(e as Map<String, dynamic>))
           .toList();
-      if (focusJson != null) {
-        _focusSessions = (jsonDecode(focusJson) as List<dynamic>)
-            .map((e) => FocusSessionRecord.fromJson(e as Map<String, dynamic>))
-            .toList();
-      }
-      if (timeBlocksJson != null) {
-        _timeBlocks = (jsonDecode(timeBlocksJson) as List<dynamic>)
-            .map((e) => TimeBlock.fromJson(e as Map<String, dynamic>))
-            .toList();
-      } else {
-        _seedInitialTimeBlocks();
-        await _persistTimeBlocks();
-      }
-      if (habitsJson != null) {
-        _habits = (jsonDecode(habitsJson) as List<dynamic>)
-            .map((e) => Habit.fromJson(e as Map<String, dynamic>))
-            .toList();
-      } else {
-        _seedInitialHabits();
-        await _persistHabits();
-      }
     } else {
-      _seedInitialData();
-      _seedInitialTimeBlocks();
-      _seedInitialHabits();
-      await _persistAll();
+      _tasks = [];
+      await _persistTasks();
+    }
+
+    if (focusJson != null) {
+      _focusSessions = (jsonDecode(focusJson) as List<dynamic>)
+          .map((e) => FocusSessionRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      _focusSessions = [];
+      await _persistFocus();
+    }
+
+    if (timeBlocksJson != null) {
+      _timeBlocks = (jsonDecode(timeBlocksJson) as List<dynamic>)
+          .map((e) => TimeBlock.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      _timeBlocks = [];
+      await _persistTimeBlocks();
+    }
+
+    if (habitsJson != null) {
+      _habits = (jsonDecode(habitsJson) as List<dynamic>)
+          .map((e) => Habit.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      _habits = [];
+      await _persistHabits();
     }
 
     _initialized = true;
     notifyListeners();
-  }
-
-  void _seedInitialData() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    _categories = const [
-      TaskCategory(
-        id: 'work',
-        name: 'Work',
-        colorHex: '#D5FA65',
-        iconKey: 'briefcase',
-      ),
-      TaskCategory(
-        id: 'personal',
-        name: 'Personal',
-        colorHex: '#C9B699',
-        iconKey: 'person',
-      ),
-      TaskCategory(
-        id: 'wellness',
-        name: 'Wellness',
-        colorHex: '#82AB93',
-        iconKey: 'heart',
-      ),
-      TaskCategory(
-        id: 'reading',
-        name: 'Reading',
-        colorHex: '#7D92A6',
-        iconKey: 'book',
-      ),
-      TaskCategory(
-        id: 'errands',
-        name: 'Errands',
-        colorHex: '#D96D55',
-        iconKey: 'shopping',
-      ),
-    ];
-
-    _tasks = [
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Finalize Q1 product roadmap deck',
-        notes: 'Keep slide count tight — lead with customer retention metrics and mobile milestones.',
-        dueDate: today.add(const Duration(hours: 15)),
-        hasDueTime: true,
-        priority: TaskPriority.high,
-        categoryId: 'work',
-        subtasks: [
-          Subtask(id: _uuid.v4(), title: 'Verify onboarding funnel numbers', isCompleted: true),
-          Subtask(id: _uuid.v4(), title: 'Polish timeline graphic', isCompleted: true),
-          Subtask(id: _uuid.v4(), title: 'Export PDF preview for review'),
-        ],
-        createdAt: now.subtract(const Duration(hours: 18)),
-        focusMinutesSpent: 25,
-        orderIndex: 0,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Evening 5 km tempo run',
-        notes: 'Warm up along the park loop before picking up pace.',
-        dueDate: today.add(const Duration(hours: 18, minutes: 30)),
-        hasDueTime: true,
-        priority: TaskPriority.medium,
-        categoryId: 'wellness',
-        createdAt: now.subtract(const Duration(hours: 14)),
-        orderIndex: 1,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Review design tokens with Elena',
-        notes: 'Check OLED contrast ratios and amber accent accessibility.',
-        dueDate: today.add(const Duration(hours: 16)),
-        hasDueTime: true,
-        priority: TaskPriority.high,
-        categoryId: 'work',
-        subtasks: [
-          Subtask(id: _uuid.v4(), title: 'Audit dark mode typography scale', isCompleted: true),
-          Subtask(id: _uuid.v4(), title: 'Approve empty state illustrations'),
-        ],
-        createdAt: now.subtract(const Duration(hours: 10)),
-        orderIndex: 2,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Order single-origin pour-over beans',
-        notes: 'Ethiopian light roast from the roastery downtown.',
-        dueDate: today,
-        hasDueTime: false,
-        priority: TaskPriority.low,
-        categoryId: 'errands',
-        createdAt: now.subtract(const Duration(hours: 6)),
-        orderIndex: 3,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Read two chapters of The Design of Everyday Things',
-        notes: 'Take notes on signifiers and tactile feedback.',
-        dueDate: today.add(const Duration(days: 1)),
-        hasDueTime: false,
-        priority: TaskPriority.low,
-        categoryId: 'reading',
-        createdAt: now.subtract(const Duration(days: 1)),
-        orderIndex: 4,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Book weekend train tickets',
-        dueDate: today.add(const Duration(days: 2, hours: 11)),
-        hasDueTime: true,
-        priority: TaskPriority.medium,
-        categoryId: 'personal',
-        createdAt: now.subtract(const Duration(days: 1, hours: 4)),
-        orderIndex: 5,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Prepare weekly reflection notes',
-        dueDate: today.add(const Duration(days: 4)),
-        hasDueTime: false,
-        priority: TaskPriority.medium,
-        categoryId: 'personal',
-        subtasks: [
-          Subtask(id: _uuid.v4(), title: 'Highlight top 3 wins'),
-          Subtask(id: _uuid.v4(), title: 'Plan next Monday deep work blocks'),
-        ],
-        createdAt: now.subtract(const Duration(days: 2)),
-        orderIndex: 6,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Renew studio photography pass',
-        dueDate: today.subtract(const Duration(days: 1)),
-        hasDueTime: false,
-        priority: TaskPriority.medium,
-        categoryId: 'errands',
-        createdAt: now.subtract(const Duration(days: 4)),
-        orderIndex: 7,
-      ),
-      TodoTask(
-        id: _uuid.v4(),
-        title: 'Morning breathwork & stretch',
-        isCompleted: true,
-        dueDate: today.add(const Duration(hours: 7)),
-        hasDueTime: true,
-        priority: TaskPriority.low,
-        categoryId: 'wellness',
-        createdAt: now.subtract(const Duration(days: 1)),
-        completedAt: now.subtract(const Duration(hours: 4)),
-        orderIndex: 8,
-      ),
-    ];
-
-    _focusSessions = [
-      FocusSessionRecord(
-        id: _uuid.v4(),
-        taskId: _tasks.first.id,
-        taskTitle: _tasks.first.title,
-        durationMinutes: 25,
-        completedAt: now.subtract(const Duration(hours: 2)),
-      ),
-    ];
-  }
-
-  void _seedInitialTimeBlocks() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final roadmapTask = _tasks.isNotEmpty ? _tasks.first : null;
-    final runTask = _tasks.length > 1 ? _tasks[1] : null;
-    final elenaTask = _tasks.length > 2 ? _tasks[2] : null;
-
-    _timeBlocks = [
-      TimeBlock(
-        id: _uuid.v4(),
-        title: roadmapTask?.title ?? 'Deep Focus — Q1 Roadmap',
-        notes: 'Uninterrupted strategy and slide polish session.',
-        date: today,
-        startMinutes: 9 * 60,
-        durationMinutes: 90,
-        categoryId: 'work',
-        taskId: roadmapTask?.id,
-        reminderMinutesBefore: 15,
-        createdAt: now.subtract(const Duration(hours: 12)),
-      ),
-      TimeBlock(
-        id: _uuid.v4(),
-        title: elenaTask?.title ?? 'Review design tokens with Elena',
-        notes: 'Confirm OLED contrast and amber accent hierarchy.',
-        date: today,
-        startMinutes: 11 * 60,
-        durationMinutes: 45,
-        categoryId: 'work',
-        taskId: elenaTask?.id,
-        reminderMinutesBefore: 10,
-        createdAt: now.subtract(const Duration(hours: 10)),
-      ),
-      TimeBlock(
-        id: _uuid.v4(),
-        title: 'Quiet Reading & Reflection',
-        notes: 'Two chapters away from screens.',
-        date: today,
-        startMinutes: 14 * 60,
-        durationMinutes: 60,
-        categoryId: 'reading',
-        recurrence: RecurrenceRule.daily,
-        createdAt: now.subtract(const Duration(days: 1)),
-      ),
-      TimeBlock(
-        id: _uuid.v4(),
-        title: runTask?.title ?? 'Evening 5 km tempo run',
-        notes: 'Park loop warmup, steady pace finish.',
-        date: today,
-        startMinutes: 18 * 60 + 30,
-        durationMinutes: 60,
-        categoryId: 'wellness',
-        taskId: runTask?.id,
-        reminderMinutesBefore: 30,
-        recurrence: RecurrenceRule.weekdays,
-        createdAt: now.subtract(const Duration(hours: 8)),
-      ),
-    ];
-  }
-
-  void _seedInitialHabits() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    List<String> daysAgo(List<int> offsets) => offsets
-        .map((o) => Habit.dateKey(today.subtract(Duration(days: o))))
-        .toList();
-
-    _habits = [
-      Habit(
-        id: _uuid.v4(),
-        title: 'Morning hydration',
-        notes: 'Full glass of water right after waking up.',
-        categoryId: 'wellness',
-        iconKey: 'sparkles',
-        colorHex: '#D5FA65',
-        frequency: HabitFrequency.daily,
-        reminderMinutes: 7 * 60 + 30,
-        completedDates: daysAgo([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 15]),
-        createdAt: today.subtract(const Duration(days: 28)),
-      ),
-      Habit(
-        id: _uuid.v4(),
-        title: 'Read 20 pages',
-        notes: 'No screens during the last 30 minutes of the evening.',
-        categoryId: 'reading',
-        iconKey: 'book',
-        colorHex: '#7FA3C2',
-        frequency: HabitFrequency.daily,
-        reminderMinutes: 21 * 60 + 30,
-        completedDates: daysAgo([1, 2, 3, 5, 6, 7, 9, 11, 14, 15, 16]),
-        createdAt: today.subtract(const Duration(days: 24)),
-      ),
-      Habit(
-        id: _uuid.v4(),
-        title: 'Deep work sprint',
-        notes: 'One distraction-free 60-minute focus block.',
-        categoryId: 'work',
-        iconKey: 'bolt',
-        colorHex: '#D5FA65',
-        frequency: HabitFrequency.custom,
-        weekdays: const [1, 2, 3, 4, 5],
-        reminderMinutes: 9 * 60,
-        completedDates: daysAgo([1, 2, 3, 4, 7, 8, 9, 10, 11, 14]),
-        createdAt: today.subtract(const Duration(days: 21)),
-      ),
-      Habit(
-        id: _uuid.v4(),
-        title: 'Strength or cardio workout',
-        notes: 'Move for at least 30 minutes.',
-        categoryId: 'wellness',
-        iconKey: 'heart',
-        colorHex: '#7BC49A',
-        frequency: HabitFrequency.weekly,
-        weeklyTarget: 4,
-        reminderMinutes: 18 * 60,
-        completedDates: daysAgo([1, 3, 4, 7, 9, 11, 13, 16, 18]),
-        createdAt: today.subtract(const Duration(days: 26)),
-      ),
-    ];
   }
 
   Future<void> _persistTasks() async {
@@ -428,27 +155,16 @@ class VesperStore extends ChangeNotifier {
     );
   }
 
-  Future<void> _persistAll() async {
-    await Future.wait([
-      _persistTasks(),
-      _persistCategories(),
-      _persistFocus(),
-      _persistSettings(),
-      _persistTimeBlocks(),
-      _persistHabits(),
-    ]);
-  }
-
   TaskCategory categoryById(String id) {
     return _categories.firstWhere(
       (c) => c.id == id,
       orElse: () => _categories.isNotEmpty
           ? _categories.first
           : const TaskCategory(
-              id: 'personal',
-              name: 'Personal',
-              colorHex: '#C9B699',
-              iconKey: 'person',
+              id: 'general',
+              name: 'General',
+              colorHex: '#D5FA65',
+              iconKey: 'star',
             ),
     );
   }
@@ -717,17 +433,40 @@ class VesperStore extends ChangeNotifier {
     await _persistCategories();
   }
 
-  Future<void> deleteCategory(String categoryId) async {
-    if (_categories.length <= 1) return;
-    _categories.removeWhere((c) => c.id == categoryId);
-    final fallbackId = _categories.first.id;
+  Future<TaskCategory?> deleteCategory(String categoryId) async {
+    final idx = _categories.indexWhere((c) => c.id == categoryId);
+    if (idx == -1) return null;
+    final removed = _categories.removeAt(idx);
+    final fallbackId = _categories.isNotEmpty ? _categories.first.id : 'general';
+    var tasksChanged = false;
     for (var i = 0; i < _tasks.length; i++) {
       if (_tasks[i].categoryId == categoryId) {
         _tasks[i] = _tasks[i].copyWith(categoryId: fallbackId);
+        tasksChanged = true;
+      }
+    }
+    var blocksChanged = false;
+    for (var i = 0; i < _timeBlocks.length; i++) {
+      if (_timeBlocks[i].categoryId == categoryId) {
+        _timeBlocks[i] = _timeBlocks[i].copyWith(categoryId: fallbackId);
+        blocksChanged = true;
+      }
+    }
+    var habitsChanged = false;
+    for (var i = 0; i < _habits.length; i++) {
+      if (_habits[i].categoryId == categoryId) {
+        _habits[i] = _habits[i].copyWith(categoryId: fallbackId);
+        habitsChanged = true;
       }
     }
     notifyListeners();
-    await Future.wait([_persistCategories(), _persistTasks()]);
+    await Future.wait([
+      _persistCategories(),
+      if (tasksChanged) _persistTasks(),
+      if (blocksChanged) _persistTimeBlocks(),
+      if (habitsChanged) _persistHabits(),
+    ]);
+    return removed;
   }
 
   // Focus sessions & settings

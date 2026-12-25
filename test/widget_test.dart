@@ -13,34 +13,62 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('VesperStore seeds initial data and supports CRUD + persistence',
+  test('VesperStore starts empty on fresh install and persists Task & List CRUD',
       () async {
     final store = VesperStore();
     await store.init();
 
-    expect(store.categories.length, greaterThanOrEqualTo(4));
-    expect(store.tasks.isNotEmpty, isTrue);
+    // Fresh installation must start completely empty (no preloaded examples).
+    expect(store.categories, isEmpty);
+    expect(store.tasks, isEmpty);
+    expect(store.timeBlocks, isEmpty);
+    expect(store.habits, isEmpty);
+    expect(store.focusSessions, isEmpty);
 
-    final initialCount = store.tasks.length;
+    // Create, edit, persist, and delete lists (including deleting the last list)
+    await store.addCategory(
+      name: 'Projects',
+      colorHex: '#D5FA65',
+      iconKey: 'briefcase',
+    );
+    expect(store.categories.length, 1);
+    final cat = store.categories.first;
+    await store.updateCategory(cat.copyWith(name: 'Deep Work'));
+    expect(store.categories.first.name, 'Deep Work');
+
     final created = await store.addTask(
-      title: 'Test OLED task',
+      title: 'Test task',
       priority: TaskPriority.high,
-      categoryId: 'work',
+      categoryId: cat.id,
       dueDate: DateTime.now(),
     );
-
-    expect(store.tasks.length, initialCount + 1);
-    expect(created.title, 'Test OLED task');
-
+    expect(store.tasks.length, 1);
     await store.toggleTaskCompleted(created.id);
     expect(store.taskById(created.id)?.isCompleted, isTrue);
 
-    final deleted = await store.deleteTask(created.id);
-    expect(deleted, isNotNull);
-    expect(store.tasks.length, initialCount);
+    // Reload verifies list rename + task persist
+    final reloaded = VesperStore();
+    await reloaded.init();
+    expect(reloaded.categories.first.name, 'Deep Work');
+    expect(reloaded.tasks.length, 1);
 
-    await store.restoreTask(deleted!);
-    expect(store.tasks.length, initialCount + 1);
+    // Delete last list with confirmation logic in store -> persists & keeps task safely
+    final removedCat = await reloaded.deleteCategory(cat.id);
+    expect(removedCat?.id, cat.id);
+    expect(reloaded.categories, isEmpty);
+    expect(reloaded.tasks.length, 1);
+    expect(reloaded.tasks.first.categoryId, 'general');
+
+    final reloadedAfterDelete = VesperStore();
+    await reloadedAfterDelete.init();
+    expect(reloadedAfterDelete.categories, isEmpty);
+    expect(reloadedAfterDelete.tasks.length, 1);
+
+    final deleted = await reloadedAfterDelete.deleteTask(created.id);
+    expect(deleted, isNotNull);
+    expect(reloadedAfterDelete.tasks, isEmpty);
+    await reloadedAfterDelete.restoreTask(deleted!);
+    expect(reloadedAfterDelete.tasks.length, 1);
   });
 
   test('TimeBlock supports snapping, recurrence, overlaps, union totals, and CRUD',
@@ -218,7 +246,7 @@ void main() {
     final store = VesperStore();
     await store.init();
 
-    expect(store.habits.length, greaterThanOrEqualTo(3));
+    expect(store.habits, isEmpty);
 
     final day0 = DateTime(2026, 12, 25);
     final day1 = DateTime(2026, 12, 24);
@@ -282,7 +310,8 @@ void main() {
     expect(find.text('CONSISTENCY'), findsOneWidget);
     expect(find.text('STREAK'), findsOneWidget);
     expect(find.text('LONGEST'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('CONSISTENCY HEATMAP'), 300);
+    await tester.drag(find.text('STREAK'), const Offset(0, -450));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('CONSISTENCY HEATMAP'), findsOneWidget);
   });
 
