@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vesper_todo/data/vesper_store.dart';
 import 'package:vesper_todo/main.dart';
 import 'package:vesper_todo/models/todo_models.dart';
+import 'package:vesper_todo/services/notification_service.dart';
 import 'package:vesper_todo/services/update_service.dart';
 
 void main() {
@@ -283,5 +284,103 @@ void main() {
     expect(find.text('LONGEST'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('CONSISTENCY HEATMAP'), 300);
     expect(find.text('CONSISTENCY HEATMAP'), findsOneWidget);
+  });
+
+  test('NotificationService schedules only timeline reminders and incomplete overdue tasks', () {
+    final now = DateTime(2026, 12, 25, 8, 0);
+    final today = DateTime(2026, 12, 25);
+
+    final blocks = [
+      // 10-minute default reminder at 9:50 AM
+      TimeBlock(
+        id: 'tb_upcoming',
+        title: 'Deep Focus',
+        date: today,
+        startMinutes: 10 * 60,
+        durationMinutes: 60,
+        reminderMinutesBefore: 10,
+        createdAt: now,
+      ),
+      // Disabled reminder should NOT be scheduled
+      TimeBlock(
+        id: 'tb_disabled',
+        title: 'Silent Block',
+        date: today,
+        startMinutes: 12 * 60,
+        durationMinutes: 30,
+        reminderMinutesBefore: null,
+        createdAt: now,
+      ),
+      // Recurring daily block with today already completed
+      TimeBlock(
+        id: 'tb_recurring',
+        title: 'Daily Review',
+        date: today,
+        startMinutes: 17 * 60,
+        durationMinutes: 30,
+        reminderMinutesBefore: 15,
+        recurrence: RecurrenceRule.daily,
+        completedDates: [TimeBlock.dateKey(today)],
+        createdAt: now,
+      ),
+    ];
+
+    final tasks = [
+      TodoTask(
+        id: 'task_incomplete',
+        title: 'Submit tax form',
+        dueDate: DateTime(2026, 12, 25, 11, 30),
+        hasDueTime: true,
+        isCompleted: false,
+        createdAt: now,
+      ),
+      TodoTask(
+        id: 'task_done',
+        title: 'Completed task',
+        dueDate: DateTime(2026, 12, 25, 9, 0),
+        hasDueTime: true,
+        isCompleted: true,
+        createdAt: now,
+      ),
+      TodoTask(
+        id: 'task_nodate',
+        title: 'Someday task',
+        isCompleted: false,
+        createdAt: now,
+      ),
+    ];
+
+    final plan = NotificationService.buildSchedulePlan(
+      tasks: tasks,
+      timeBlocks: blocks,
+      nowOverride: now,
+      recurringHorizonDays: 3,
+    );
+
+    final timelineSpecs =
+        plan.items.where((e) => e.type == 'timeline').toList();
+    final overdueSpecs =
+        plan.items.where((e) => e.type == 'overdue').toList();
+
+    // tb_upcoming (1) + tb_recurring on days 1, 2, 3 (day 0 skipped because completed)
+    expect(timelineSpecs.any((e) => e.itemId == 'tb_upcoming'), isTrue);
+    expect(timelineSpecs.any((e) => e.itemId == 'tb_disabled'), isFalse);
+    expect(
+      timelineSpecs.where((e) => e.itemId == 'tb_recurring').length,
+      3,
+    );
+
+    final upcomingSpec =
+        timelineSpecs.firstWhere((e) => e.itemId == 'tb_upcoming');
+    expect(
+      upcomingSpec.triggerAtMillis,
+      DateTime(2026, 12, 25, 9, 50).millisecondsSinceEpoch,
+    );
+
+    // Only incomplete task with deadline is scheduled
+    expect(overdueSpecs.length, 1);
+    expect(overdueSpecs.first.itemId, 'task_incomplete');
+    expect(plan.validOverdueKeys.length, 1);
+    expect(plan.validOverdueKeys.first, startsWith('task_incomplete|'));
   });
 }

@@ -8,6 +8,7 @@ import 'screens/habits_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/today_screen.dart';
 import 'screens/upcoming_screen.dart';
+import 'services/notification_service.dart';
 import 'services/update_service.dart';
 import 'theme/vesper_theme.dart';
 import 'widgets/custom_bottom_nav.dart';
@@ -92,21 +93,109 @@ class VesperShell extends StatefulWidget {
   State<VesperShell> createState() => _VesperShellState();
 }
 
-class _VesperShellState extends State<VesperShell> {
+class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   final UpdateService _updateService = UpdateService();
+  final NotificationService _notificationService = NotificationService();
   int _tabIndex = 0;
   TodayViewMode _todayMode = TodayViewMode.tasks;
   late DateTime _timelineDate;
   bool _updateCheckStarted = false;
+  bool _notificationsInitialized = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.store.addListener(_onStoreChanged);
     final now = DateTime.now();
     _timelineDate = DateTime(now.year, now.month, now.day);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkForUpdatesSilently();
+      _initNotifications();
     });
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.store.initialized) {
+      _syncNotifications();
+    }
+  }
+
+  void _onStoreChanged() {
+    if (!widget.store.initialized) return;
+    if (!_notificationsInitialized) {
+      _initNotifications();
+    } else {
+      _syncNotifications();
+    }
+  }
+
+  Future<void> _initNotifications() async {
+    if (_notificationsInitialized || !widget.store.initialized) return;
+    _notificationsInitialized = true;
+    await _notificationService.requestPermission();
+    await _syncNotifications();
+    await _notificationService.bindTapHandler(_handleNotificationTap);
+  }
+
+  Future<void> _syncNotifications() async {
+    if (!widget.store.initialized) return;
+    await _notificationService.syncSchedule(
+      tasks: widget.store.tasks,
+      timeBlocks: widget.store.timeBlocks,
+    );
+  }
+
+  void _handleNotificationTap(NotificationTapPayload payload) {
+    if (!mounted || !widget.store.initialized) return;
+    if (payload.type == 'timeline') {
+      final block = widget.store.timeBlockById(payload.itemId);
+      if (block == null) return;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final targetDate = block.occursOn(today)
+          ? today
+          : DateTime(block.date.year, block.date.month, block.date.day);
+      setState(() {
+        _tabIndex = 0;
+        _todayMode = TodayViewMode.timeline;
+        _timelineDate = targetDate;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showTimeBlockEditorSheet(
+          context: context,
+          store: widget.store,
+          selectedDate: targetDate,
+          existingBlock: block,
+          onStartFocus: _startFocusOnBlock,
+        );
+      });
+    } else if (payload.type == 'task') {
+      final task = widget.store.taskById(payload.itemId);
+      if (task == null) return;
+      setState(() {
+        _tabIndex = 0;
+        _todayMode = TodayViewMode.tasks;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showTaskEditorSheet(
+          context: context,
+          store: widget.store,
+          existingTask: task,
+          onStartFocus: _startFocusOnTask,
+        );
+      });
+    }
   }
 
   Future<void> _checkForUpdatesSilently() async {

@@ -63,7 +63,15 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   late RecurrenceRule _recurrence;
 
   static const List<int> _quickDurations = <int>[15, 30, 45, 60, 90, 120];
-  static const List<int?> _reminderOptions = <int?>[null, 0, 5, 15, 30, 60];
+  static const List<int?> _reminderOptions = <int?>[
+    null,
+    0,
+    5,
+    10,
+    15,
+    30,
+    60,
+  ];
 
   bool get _isEditing => widget.existingBlock != null;
 
@@ -102,7 +110,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
             ? widget.store.categories.first.id
             : 'work');
     _linkedTaskId = b?.taskId;
-    _reminderMinutesBefore = b?.reminderMinutesBefore;
+    _reminderMinutesBefore = b != null ? b.reminderMinutesBefore : 10;
     _recurrence = b?.recurrence ?? RecurrenceRule.none;
   }
 
