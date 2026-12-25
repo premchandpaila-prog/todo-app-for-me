@@ -3,9 +3,9 @@
     "short_name": "Vesper",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#000000",
-    "theme_color": "#000000",
-    "description": "Vesper — Minimal OLED Black & Warm Gold task and focus app.",
+    "background_color": "#121411",
+    "theme_color": "#121411",
+    "description": "Vesper — Electric Lime & Black tasks, focus, and time blocking.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

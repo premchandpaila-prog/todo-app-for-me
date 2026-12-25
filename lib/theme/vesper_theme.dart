@@ -2,45 +2,59 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Vesper design system tokens: True OLED Black & Warm Amber/Gold.
+/// Vesper design system tokens: Electric Lime & Near-Black.
+///
+/// Centralizes both the flagship dark palette and a complementary light-mode
+/// palette while keeping distinct semantic hues for priorities, categories,
+/// warnings, and errors.
 class VesperColors {
   const VesperColors._();
 
-  // OLED Surfaces
-  static const Color oled = Color(0xFF000000);
-  static const Color backdrop = Color(0xFF060607);
-  static const Color surfaceBase = Color(0xFF0A0A0C);
-  static const Color surfaceElevated = Color(0xFF121215);
-  static const Color surfaceRaised = Color(0xFF1A1A1E);
-  static const Color surfaceHover = Color(0xFF232328);
+  // Dark Mode Surfaces (Electric Lime & Black brand identity)
+  static const Color oled = Color(0xFF121411); // Primary dark background
+  static const Color backdrop = Color(0xFF0D0F0C); // Web frame backdrop
+  static const Color surfaceBase = Color(0xFF161914); // Recessed / sheet surface
+  static const Color surfaceElevated = Color(0xFF1E211B); // Card surfaces
+  static const Color surfaceRaised = Color(0xFF262A22); // Active / raised controls
+  static const Color surfaceHover = Color(0xFF2E332A);
 
-  // Subtle Hairlines (never harsh colored borders)
-  static const Color hairline = Color(0xFF1F1F24);
-  static const Color hairlineStrong = Color(0xFF2F2F36);
-  static const Color divider = Color(0xFF18181C);
+  // Subtle Borders & Dividers
+  static const Color hairline = Color(0xFF2A2F25);
+  static const Color hairlineStrong = Color(0xFF343A2E); // Requested border/divider
+  static const Color divider = Color(0xFF343A2E);
 
-  // Warm Amber / Gold Accents
-  static const Color amber = Color(0xFFE5A93C);
-  static const Color amberLight = Color(0xFFF3CA7B);
-  static const Color amberDeep = Color(0xFFB98223);
-  static const Color amberMuted = Color(0xFF8C6829);
-  static const Color amberSoft = Color(0x1EE5A93C);
-  static const Color amberSoftStrong = Color(0x33E5A93C);
+  // Primary Brand Accent: Electric Lime (#D5FA65)
+  // Note: Existing token names are retained for backwards compatibility across screens.
+  static const Color amber = Color(0xFFD5FA65);
+  static const Color amberLight = Color(0xFFE5FC99);
+  static const Color amberDeep = Color(0xFFA9CF38);
+  static const Color amberMuted = Color(0xFF8CA640);
+  static const Color amberSoft = Color(0x1FD5FA65);
+  static const Color amberSoftStrong = Color(0x33D5FA65);
 
-  // Warm Typography
-  static const Color textPrimary = Color(0xFFF5F1E9);
-  static const Color textSecondary = Color(0xFFA0998C);
-  static const Color textTertiary = Color(0xFF6B655B);
-  static const Color textDisabled = Color(0xFF45413B);
+  // Dark Mode Typography
+  static const Color textPrimary = Color(0xFFF4F5EF);
+  static const Color textSecondary = Color(0xFF959B8D);
+  static const Color textTertiary = Color(0xFF6D7366);
+  static const Color textDisabled = Color(0xFF494E43);
 
-  // Muted Luxury Semantic Accents
-  static const Color sage = Color(0xFF82AB93);
-  static const Color sageSoft = Color(0x1F82AB93);
-  static const Color terracotta = Color(0xFFD96D55);
-  static const Color terracottaSoft = Color(0x1FD96D55);
-  static const Color sand = Color(0xFFC9B699);
-  static const Color slate = Color(0xFF7D92A6);
-  static const Color pearl = Color(0xFFD4CFC7);
+  // Complementary Light Mode Surfaces & Text
+  static const Color lightBackground = Color(0xFFF4F5EF);
+  static const Color lightSurface = Color(0xFFFFFFFF);
+  static const Color lightSurfaceRaised = Color(0xFFEBEDE4);
+  static const Color lightBorder = Color(0xFFD6DACB);
+  static const Color lightAccent = Color(0xFF537000);
+  static const Color lightTextPrimary = Color(0xFF171B10);
+  static const Color lightTextSecondary = Color(0xFF5B6252);
+
+  // Distinct Semantic Accents (priorities, categories, errors, warnings)
+  static const Color sage = Color(0xFF7BC49A);
+  static const Color sageSoft = Color(0x1F7BC49A);
+  static const Color terracotta = Color(0xFFED7158);
+  static const Color terracottaSoft = Color(0x1FED7158);
+  static const Color sand = Color(0xFFCFC3A6);
+  static const Color slate = Color(0xFF7FA3C2);
+  static const Color pearl = Color(0xFFD8DBD2);
 
   static const List<Color> categoryPalette = <Color>[
     amber,
@@ -49,8 +63,8 @@ class VesperColors {
     slate,
     sand,
     pearl,
-    Color(0xFFC2956E), // Bronze
-    Color(0xFF8B9B7E), // Olive
+    Color(0xFFC89B6E), // Bronze
+    Color(0xFF90AB75), // Olive
   ];
 
   static String colorToHex(Color color) {
@@ -155,6 +169,14 @@ class VesperTheme {
     systemNavigationBarIconBrightness: Brightness.light,
   );
 
+  static const SystemUiOverlayStyle lightOverlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: VesperColors.lightBackground,
+    systemNavigationBarIconBrightness: Brightness.dark,
+  );
+
   static ThemeData dark() {
     final baseTextTheme = GoogleFonts.plusJakartaSansTextTheme(
       ThemeData.dark().textTheme,
@@ -166,16 +188,16 @@ class VesperTheme {
     const colorScheme = ColorScheme.dark(
       brightness: Brightness.dark,
       primary: VesperColors.amber,
-      onPrimary: VesperColors.oled,
+      onPrimary: Color(0xFF171B10),
       primaryContainer: VesperColors.amberSoftStrong,
       onPrimaryContainer: VesperColors.amberLight,
       secondary: VesperColors.sand,
-      onSecondary: VesperColors.oled,
+      onSecondary: Color(0xFF171B10),
       surface: VesperColors.surfaceElevated,
       onSurface: VesperColors.textPrimary,
       onSurfaceVariant: VesperColors.textSecondary,
       error: VesperColors.terracotta,
-      onError: VesperColors.oled,
+      onError: Color(0xFF171B10),
       outline: VesperColors.hairlineStrong,
       outlineVariant: VesperColors.hairline,
     );
@@ -189,7 +211,7 @@ class VesperTheme {
       textTheme: baseTextTheme,
       splashColor: VesperColors.amber.withValues(alpha: 0.08),
       highlightColor: Colors.white.withValues(alpha: 0.04),
-      dividerColor: VesperColors.hairline,
+      dividerColor: VesperColors.hairlineStrong,
       appBarTheme: const AppBarTheme(
         backgroundColor: VesperColors.oled,
         surfaceTintColor: Colors.transparent,
@@ -211,7 +233,7 @@ class VesperTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: VesperColors.hairline),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -221,7 +243,7 @@ class VesperTheme {
           weight: FontWeight.w500,
           color: VesperColors.textPrimary,
         ),
-        actionTextColor: VesperColors.amberLight,
+        actionTextColor: VesperColors.amber,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
@@ -259,7 +281,7 @@ class VesperTheme {
         entryModeIconColor: VesperColors.amber,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: VesperColors.hairline),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
         ),
       ),
       datePickerTheme: DatePickerThemeData(
@@ -270,7 +292,9 @@ class VesperTheme {
         todayBorder: const BorderSide(color: VesperColors.amber),
         todayForegroundColor: WidgetStateProperty.all(VesperColors.amberLight),
         dayForegroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return VesperColors.oled;
+          if (states.contains(WidgetState.selected)) {
+            return const Color(0xFF171B10);
+          }
           if (states.contains(WidgetState.disabled)) {
             return VesperColors.textDisabled;
           }
@@ -282,7 +306,68 @@ class VesperTheme {
         }),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: VesperColors.hairline),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
+        ),
+      ),
+    );
+  }
+
+  /// Complementary light-mode palette preserving Electric Lime brand identity
+  /// and crisp accessible contrast ratios.
+  static ThemeData light() {
+    final baseTextTheme = GoogleFonts.plusJakartaSansTextTheme(
+      ThemeData.light().textTheme,
+    ).apply(
+      bodyColor: VesperColors.lightTextPrimary,
+      displayColor: VesperColors.lightTextPrimary,
+    );
+
+    const colorScheme = ColorScheme.light(
+      brightness: Brightness.light,
+      primary: VesperColors.lightAccent,
+      onPrimary: Colors.white,
+      primaryContainer: VesperColors.amber,
+      onPrimaryContainer: VesperColors.lightTextPrimary,
+      secondary: VesperColors.lightTextSecondary,
+      onSecondary: Colors.white,
+      surface: VesperColors.lightSurface,
+      onSurface: VesperColors.lightTextPrimary,
+      onSurfaceVariant: VesperColors.lightTextSecondary,
+      error: VesperColors.terracotta,
+      onError: Colors.white,
+      outline: VesperColors.lightBorder,
+      outlineVariant: VesperColors.lightSurfaceRaised,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: VesperColors.lightBackground,
+      canvasColor: VesperColors.lightBackground,
+      colorScheme: colorScheme,
+      textTheme: baseTextTheme,
+      dividerColor: VesperColors.lightBorder,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: VesperColors.lightBackground,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+        systemOverlayStyle: lightOverlayStyle,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: VesperColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        modalBackgroundColor: VesperColors.lightSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: VesperColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: VesperColors.lightBorder),
         ),
       ),
     );

@@ -157,7 +157,7 @@ class TaskCategory {
   factory TaskCategory.fromJson(Map<String, dynamic> json) => TaskCategory(
         id: json['id'] as String,
         name: json['name'] as String,
-        colorHex: json['colorHex'] as String? ?? '#E5A93C',
+        colorHex: json['colorHex'] as String? ?? '#D5FA65',
         iconKey: json['iconKey'] as String? ?? 'star',
       );
 }

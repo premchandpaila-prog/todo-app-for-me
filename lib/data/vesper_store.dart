@@ -93,7 +93,7 @@ class VesperStore extends ChangeNotifier {
       TaskCategory(
         id: 'work',
         name: 'Work',
-        colorHex: '#E5A93C',
+        colorHex: '#D5FA65',
         iconKey: 'briefcase',
       ),
       TaskCategory(

@@ -31,9 +31,10 @@ class VesperApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Vesper — Minimal OLED Tasks',
+      title: 'Vesper — Tasks & Time Blocking',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
+      theme: VesperTheme.light(),
       darkTheme: VesperTheme.dark(),
       builder: (context, child) {
         if (!kIsWeb) return child ?? const SizedBox.shrink();
