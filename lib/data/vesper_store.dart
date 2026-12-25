@@ -612,18 +612,20 @@ class VesperStore extends ChangeNotifier {
     RecurrenceRule recurrence = RecurrenceRule.none,
   }) async {
     final normalizedDate = DateTime(date.year, date.month, date.day);
-    final exactStart = startMinutes.clamp(0, TimeBlock.maxStartMinutes);
-    final maxDur = (1440 - exactStart).clamp(TimeBlock.minDurationMinutes, 1440);
-    final exactDur =
-        durationMinutes.clamp(TimeBlock.minDurationMinutes, maxDur);
+    final snappedStart =
+        TimeBlock.snapTo5(startMinutes).clamp(0, TimeBlock.maxStartMinutes);
+    final maxDur =
+        (1440 - snappedStart).clamp(TimeBlock.minDurationMinutes, 1440);
+    final snappedDur = TimeBlock.snapTo5(durationMinutes)
+        .clamp(TimeBlock.minDurationMinutes, maxDur);
 
     final block = TimeBlock(
       id: _uuid.v4(),
       title: title.trim(),
       notes: notes.trim(),
       date: normalizedDate,
-      startMinutes: exactStart,
-      durationMinutes: exactDur,
+      startMinutes: snappedStart,
+      durationMinutes: snappedDur,
       categoryId: categoryId,
       taskId: taskId,
       reminderMinutesBefore: reminderMinutesBefore,

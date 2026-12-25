@@ -71,23 +71,25 @@ void main() {
     expect(reloadedAfterDelete.tasks.length, 1);
   });
 
-  test('TimeBlock supports custom 1m precision, 5m minimum, overlaps, and CRUD',
+  test('TimeBlock supports custom 5m precision, 5m minimum, overlaps, and CRUD',
       () async {
     final store = VesperStore();
     await store.init();
 
     expect(TimeBlock.snapTo15(9 * 60 + 7), 9 * 60);
+    expect(TimeBlock.snapTo5(9 * 60 + 7), 9 * 60 + 5);
+    expect(TimeBlock.snapTo5(63), 65);
 
     final day = DateTime(2026, 12, 29); // Tuesday
     final b1 = await store.addTimeBlock(
       title: 'Strategy Block',
       date: day,
-      startMinutes: 9 * 60 + 7, // exact 1-minute precision
-      durationMinutes: 63, // exact 1-minute precision
+      startMinutes: 9 * 60 + 7, // snaps to 9:05
+      durationMinutes: 63, // snaps to 65m
       categoryId: 'work',
     );
-    expect(b1.startMinutes, 9 * 60 + 7);
-    expect(b1.durationMinutes, 63);
+    expect(b1.startMinutes, 9 * 60 + 5);
+    expect(b1.durationMinutes, 65);
 
     final minBlock = await store.addTimeBlock(
       title: 'Quick Check',

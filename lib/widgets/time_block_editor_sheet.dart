@@ -153,8 +153,8 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   }
 
   void _setDuration(int minutes, {bool syncFields = true}) {
-    final clamped =
-        minutes.clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
+    final clamped = TimeBlock.snapTo5(minutes)
+        .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
     setState(() {
       _durationMinutes = clamped;
       if (syncFields) {
@@ -166,7 +166,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   void _applyCustomInputs() {
     final hours = int.tryParse(_customHoursCtrl.text.trim()) ?? 0;
     final mins = int.tryParse(_customMinsCtrl.text.trim()) ?? 0;
-    final total = (hours * 60 + mins)
+    final total = TimeBlock.snapTo5(hours * 60 + mins)
         .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
     setState(() {
       _durationMinutes = total;
@@ -203,19 +203,20 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     final picked = await showTimePicker(context: context, initialTime: initial);
     if (picked == null) return;
     HapticFeedback.selectionClick();
-    final rawMinutes =
-        (picked.hour * 60 + picked.minute).clamp(0, TimeBlock.maxStartMinutes);
+    final snappedStart = TimeBlock.snapTo5(picked.hour * 60 + picked.minute)
+        .clamp(0, TimeBlock.maxStartMinutes);
     setState(() {
-      _startMinutes = rawMinutes;
+      _startMinutes = snappedStart;
       if (_durationMinutes > _maxDurationMinutes) {
-        _durationMinutes = _maxDurationMinutes;
+        _durationMinutes = TimeBlock.snapTo5(_maxDurationMinutes)
+            .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
         _syncCustomDurationFields();
       }
     });
   }
 
   Future<void> _pickEndTime() async {
-    final currentEnd = _endMinutes >= 1440 ? 1439 : _endMinutes;
+    final currentEnd = _endMinutes >= 1440 ? 1435 : _endMinutes;
     final initial = TimeOfDay(
       hour: (currentEnd ~/ 60).clamp(0, 23),
       minute: currentEnd % 60,
@@ -224,7 +225,11 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     if (picked == null) return;
     HapticFeedback.selectionClick();
     var endMins = picked.hour * 60 + picked.minute;
-    if (endMins == 0) endMins = 1440;
+    if (endMins == 0) {
+      endMins = 1440;
+    } else {
+      endMins = TimeBlock.snapTo5(endMins);
+    }
     if (endMins <= _startMinutes) {
       setState(() {
         _durationMinutes = TimeBlock.minDurationMinutes;
@@ -243,7 +248,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
       return;
     }
     setState(() {
-      _durationMinutes = (endMins - _startMinutes)
+      _durationMinutes = TimeBlock.snapTo5(endMins - _startMinutes)
           .clamp(TimeBlock.minDurationMinutes, _maxDurationMinutes);
       _syncCustomDurationFields();
     });
@@ -942,7 +947,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                           ),
                           const Spacer(),
                           Text(
-                            'Min 5m · 1m step',
+                            'Min 5m · 5m step',
                             style: VesperText.sans(
                               size: 10.5,
                               color: VesperColors.textTertiary,
@@ -976,11 +981,11 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                               controller: _customMinsCtrl,
                               onDecrement: () {
                                 HapticFeedback.selectionClick();
-                                _setDuration(_durationMinutes - 1);
+                                _setDuration(_durationMinutes - 5);
                               },
                               onIncrement: () {
                                 HapticFeedback.selectionClick();
-                                _setDuration(_durationMinutes + 1);
+                                _setDuration(_durationMinutes + 5);
                               },
                               onChanged: (_) => _applyCustomInputs(),
                               onSubmitted: (_) => _syncCustomDurationFields(),

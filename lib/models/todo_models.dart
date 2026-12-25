@@ -440,6 +440,7 @@ class TimeBlock {
   final DateTime createdAt;
 
   static const int minDurationMinutes = 5;
+  static const int precisionMinutes = 5;
   static const int maxStartMinutes = 1440 - minDurationMinutes;
 
   int get endMinutes => (startMinutes + durationMinutes).clamp(0, 1440);
@@ -449,6 +450,12 @@ class TimeBlock {
     final m = day.month.toString().padLeft(2, '0');
     final d = day.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
+  }
+
+  static int snapTo5(int minutes) {
+    if (minutes <= 0) return 0;
+    return (((minutes + 2) ~/ precisionMinutes) * precisionMinutes)
+        .clamp(0, 1440);
   }
 
   static int snapTo15(int minutes) {

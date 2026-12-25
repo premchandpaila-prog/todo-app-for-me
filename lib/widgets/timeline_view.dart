@@ -154,7 +154,8 @@ class _TimelineViewState extends State<TimelineView> {
     final deltaMins = (dy / _hourHeight) * 60.0;
     final maxStart =
         (1440 - _dragOriginDuration).clamp(0, TimeBlock.maxStartMinutes);
-    final nextStart = (_dragOriginStart + deltaMins).round().clamp(0, maxStart);
+    final nextStart = TimeBlock.snapTo5((_dragOriginStart + deltaMins).round())
+        .clamp(0, maxStart);
 
     if (nextStart != _lastHapticMinute) {
       HapticFeedback.selectionClick();
@@ -210,7 +211,8 @@ class _TimelineViewState extends State<TimelineView> {
     final maxDur =
         (1440 - _dragOriginStart).clamp(TimeBlock.minDurationMinutes, 1440);
     final rawDur = (_dragOriginDuration + deltaMins).round();
-    final nextDur = rawDur.clamp(TimeBlock.minDurationMinutes, maxDur);
+    final nextDur =
+        TimeBlock.snapTo5(rawDur).clamp(TimeBlock.minDurationMinutes, maxDur);
 
     if (nextDur != _lastHapticMinute) {
       HapticFeedback.selectionClick();
