@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
+import '../theme/vesper_motion.dart';
 import '../theme/vesper_theme.dart';
 import '../widgets/daily_progress_ring.dart';
 import '../widgets/filter_sort_sheet.dart';
@@ -275,12 +276,14 @@ class _TodayScreenState extends State<TodayScreen> {
 
           Expanded(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: child,
+              duration: VesperMotion.duration(context, VesperMotion.normal),
+              switchInCurve: VesperMotion.enter,
+              switchOutCurve: VesperMotion.exit,
+              transitionBuilder: (child, animation) =>
+                  VesperMotion.fadeSlideBuilder(
+                child,
+                animation,
+                beginOffset: Offset(isTimeline ? 0.035 : -0.035, 0),
               ),
               child: isTimeline
                   ? TimelineView(

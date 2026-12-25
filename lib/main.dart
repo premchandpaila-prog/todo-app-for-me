@@ -10,6 +10,7 @@ import 'screens/today_screen.dart';
 import 'screens/upcoming_screen.dart';
 import 'services/notification_service.dart';
 import 'services/update_service.dart';
+import 'theme/vesper_motion.dart';
 import 'theme/vesper_theme.dart';
 import 'widgets/custom_bottom_nav.dart';
 import 'widgets/habit_editor_sheet.dart';
@@ -320,7 +321,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                IndexedStack(
+                VesperTabSwitcher(
                   index: _tabIndex,
                   children: [
                     TodayScreen(

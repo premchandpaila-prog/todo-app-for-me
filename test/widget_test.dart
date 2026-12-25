@@ -303,8 +303,8 @@ void main() {
     await tester.pumpWidget(VesperApp(store: store));
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Habits'), findsOneWidget);
-    await tester.tap(find.text('Habits'));
+    expect(find.text('Habits'), findsWidgets);
+    await tester.tap(find.text('Habits').last);
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('CONSISTENCY'), findsOneWidget);
