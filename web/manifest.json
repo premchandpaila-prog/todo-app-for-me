@@ -3,9 +3,9 @@
     "short_name": "Vesper",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#121411",
-    "theme_color": "#121411",
-    "description": "Vesper — Electric Lime & Black tasks, focus, and time blocking.",
+    "background_color": "#161616",
+    "theme_color": "#161616",
+    "description": "Vesper — Tasks, Time Blocking, Focus & Habits.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

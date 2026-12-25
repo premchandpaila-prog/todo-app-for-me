@@ -9,6 +9,7 @@ import '../widgets/filter_sort_sheet.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
 import '../widgets/timeline_view.dart';
+import '../widgets/vesper_mascot.dart';
 
 enum TodayViewMode { tasks, timeline }
 
@@ -198,6 +199,8 @@ class _TodayScreenState extends State<TodayScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    const VesperMascot(size: 22),
+                    const SizedBox(width: 7),
                     Text(
                       'VESPER',
                       style: VesperText.label(

@@ -4,15 +4,18 @@ import 'package:flutter/services.dart';
 import 'data/vesper_store.dart';
 import 'models/todo_models.dart';
 import 'screens/focus_screen.dart';
+import 'screens/habits_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/today_screen.dart';
 import 'screens/upcoming_screen.dart';
 import 'services/update_service.dart';
 import 'theme/vesper_theme.dart';
 import 'widgets/custom_bottom_nav.dart';
+import 'widgets/habit_editor_sheet.dart';
 import 'widgets/task_editor_sheet.dart';
 import 'widgets/time_block_editor_sheet.dart';
 import 'widgets/update_dialog.dart';
+import 'widgets/vesper_mascot.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -124,7 +127,7 @@ class _VesperShellState extends State<VesperShell> {
 
   void _startFocusOnTask(TodoTask task) {
     widget.store.setActiveFocusTask(task.id);
-    setState(() => _tabIndex = 3);
+    setState(() => _tabIndex = 4);
   }
 
   void _startFocusOnBlock(TimeBlock block) {
@@ -133,10 +136,17 @@ class _VesperShellState extends State<VesperShell> {
     } else {
       widget.store.setActiveFocusTask(null);
     }
-    setState(() => _tabIndex = 3);
+    setState(() => _tabIndex = 4);
   }
 
   void _openQuickAdd() {
+    if (_tabIndex == 2) {
+      showHabitEditorSheet(
+        context: context,
+        store: widget.store,
+      );
+      return;
+    }
     if (_tabIndex == 0 && _todayMode == TodayViewMode.timeline) {
       showTimeBlockEditorSheet(
         context: context,
@@ -168,6 +178,8 @@ class _VesperShellState extends State<VesperShell> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const VesperMascot(size: 86, animate: true),
+                  const SizedBox(height: 16),
                   Text(
                     'VESPER',
                     style: VesperText.label(
@@ -198,7 +210,7 @@ class _VesperShellState extends State<VesperShell> {
             extendBody: true,
             body: Stack(
               children: [
-                // Subtle warm ambient top sheen on OLED canvas
+                // Subtle ambient top sheen on dark canvas
                 Positioned(
                   top: -120,
                   left: -60,
@@ -236,6 +248,7 @@ class _VesperShellState extends State<VesperShell> {
                       store: widget.store,
                       onStartFocus: _startFocusOnTask,
                     ),
+                    HabitsScreen(store: widget.store),
                     ListsScreen(
                       store: widget.store,
                       onStartFocus: _startFocusOnTask,

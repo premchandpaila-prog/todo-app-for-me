@@ -136,7 +136,7 @@ void main() {
     await store.init();
 
     await tester.pumpWidget(VesperApp(store: store));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('VESPER'), findsOneWidget);
     expect(find.text('Tasks'), findsOneWidget);
@@ -144,7 +144,7 @@ void main() {
     expect(find.text('Today'), findsWidgets);
 
     await tester.tap(find.text('Timeline'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Your Timeline'), findsOneWidget);
     expect(find.text('PLANNED TIME'), findsOneWidget);
@@ -210,5 +210,78 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('Habit supports schedules, streaks, date-keyed reset, heatmap & persistence',
+      () async {
+    final store = VesperStore();
+    await store.init();
+
+    expect(store.habits.length, greaterThanOrEqualTo(3));
+
+    final day0 = DateTime(2026, 12, 25);
+    final day1 = DateTime(2026, 12, 24);
+    final day2 = DateTime(2026, 12, 23);
+
+    final created = await store.addHabit(
+      title: 'Evening journaling',
+      frequency: HabitFrequency.daily,
+      reminderMinutes: 21 * 60,
+    );
+
+    expect(created.isScheduledOn(day0), isTrue);
+    expect(created.isCompletedOn(day0), isFalse);
+
+    await store.toggleHabitOnDate(created.id, day2);
+    await store.toggleHabitOnDate(created.id, day1);
+    await store.toggleHabitOnDate(created.id, day0);
+
+    final updated = store.habitById(created.id)!;
+    expect(updated.isCompletedOn(day0), isTrue);
+    expect(updated.isCompletedOn(day1), isTrue);
+    expect(updated.currentStreak(day0), 3);
+    expect(updated.longestStreak(), 3);
+
+    // Next day automatically appears unchecked while preserving prior history
+    final tomorrow = DateTime(2026, 12, 26);
+    expect(updated.isCompletedOn(tomorrow), isFalse);
+    expect(updated.completedDates.length, 3);
+
+    // Verify heatmap returns requested day count with normalized values
+    final heatmap = store.habitHeatmapIntensities(14, day0);
+    expect(heatmap.length, 14);
+    expect(heatmap.values.every((v) => v >= 0.0 && v <= 1.0), isTrue);
+
+    // Verify persistence across store reload
+    final reloaded = VesperStore();
+    await reloaded.init();
+    expect(reloaded.habitById(created.id)?.title, 'Evening journaling');
+    expect(reloaded.habitById(created.id)?.completedDates.length, 3);
+
+    // Delete & restore
+    final removed = await reloaded.deleteHabit(created.id);
+    expect(removed, isNotNull);
+    expect(reloaded.habitById(created.id), isNull);
+    await reloaded.restoreHabit(removed!);
+    expect(reloaded.habitById(created.id), isNotNull);
+  });
+
+  testWidgets('VesperApp navigates cleanly to Habits tab with mascot & heatmap',
+      (WidgetTester tester) async {
+    final store = VesperStore();
+    await store.init();
+
+    await tester.pumpWidget(VesperApp(store: store));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Habits'), findsOneWidget);
+    await tester.tap(find.text('Habits'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('CONSISTENCY'), findsOneWidget);
+    expect(find.text('STREAK'), findsOneWidget);
+    expect(find.text('LONGEST'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('CONSISTENCY HEATMAP'), 300);
+    expect(find.text('CONSISTENCY HEATMAP'), findsOneWidget);
   });
 }

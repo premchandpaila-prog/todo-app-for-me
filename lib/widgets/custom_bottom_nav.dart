@@ -51,23 +51,30 @@ class CustomBottomNav extends StatelessWidget {
                       _NavItem(
                         icon: Icons.calendar_month_outlined,
                         activeIcon: Icons.calendar_month_rounded,
-                        label: 'Upcoming',
+                        label: 'Plan',
                         selected: currentIndex == 1,
                         onTap: () => onSelectTab(1),
+                      ),
+                      _NavItem(
+                        icon: Icons.local_fire_department_outlined,
+                        activeIcon: Icons.local_fire_department_rounded,
+                        label: 'Habits',
+                        selected: currentIndex == 2,
+                        onTap: () => onSelectTab(2),
                       ),
                       _NavItem(
                         icon: Icons.grid_view_outlined,
                         activeIcon: Icons.grid_view_rounded,
                         label: 'Lists',
-                        selected: currentIndex == 2,
-                        onTap: () => onSelectTab(2),
+                        selected: currentIndex == 3,
+                        onTap: () => onSelectTab(3),
                       ),
                       _NavItem(
                         icon: Icons.timelapse_outlined,
                         activeIcon: Icons.timelapse_rounded,
                         label: 'Focus',
-                        selected: currentIndex == 3,
-                        onTap: () => onSelectTab(3),
+                        selected: currentIndex == 4,
+                        onTap: () => onSelectTab(4),
                       ),
                     ],
                   ),
@@ -138,14 +145,14 @@ class _NavItem extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: selected ? VesperColors.amberSoft : Colors.transparent,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
                 selected ? activeIcon : icon,
-                size: 20,
+                size: 19,
                 color: selected
                     ? VesperColors.amberLight
                     : VesperColors.textTertiary,
@@ -154,13 +161,15 @@ class _NavItem extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: VesperText.sans(
-                size: 10.5,
+                size: 9.8,
                 weight: selected ? FontWeight.w600 : FontWeight.w500,
                 color: selected
                     ? VesperColors.textPrimary
                     : VesperColors.textTertiary,
-                letterSpacing: 0.1,
+                letterSpacing: 0.0,
               ),
             ),
           ],

@@ -607,3 +607,365 @@ class TimeBlock {
   }
 }
 
+enum HabitFrequency {
+  daily,
+  weekly,
+  custom;
+
+  String get label {
+    switch (this) {
+      case HabitFrequency.daily:
+        return 'Daily';
+      case HabitFrequency.weekly:
+        return 'Weekly';
+      case HabitFrequency.custom:
+        return 'Custom';
+    }
+  }
+
+  static HabitFrequency fromName(String? value) {
+    return HabitFrequency.values.firstWhere(
+      (f) => f.name == value,
+      orElse: () => HabitFrequency.daily,
+    );
+  }
+}
+
+class Habit {
+  const Habit({
+    required this.id,
+    required this.title,
+    this.notes = '',
+    this.categoryId = 'wellness',
+    this.iconKey = 'sparkles',
+    this.colorHex = '#D5FA65',
+    this.frequency = HabitFrequency.daily,
+    this.weekdays = const [1, 2, 3, 4, 5, 6, 7],
+    this.weeklyTarget = 3,
+    this.reminderMinutes,
+    this.completedDates = const [],
+    required this.createdAt,
+  });
+
+  final String id;
+  final String title;
+  final String notes;
+  final String categoryId;
+  final String iconKey;
+  final String colorHex;
+  final HabitFrequency frequency;
+
+  /// Active weekdays (1 = Monday .. 7 = Sunday) used for [HabitFrequency.custom].
+  final List<int> weekdays;
+
+  /// Flexible target days per week (1..7) used for [HabitFrequency.weekly].
+  final int weeklyTarget;
+
+  /// Optional daily reminder time as minutes from midnight (0..1439).
+  final int? reminderMinutes;
+
+  /// Persisted ISO `yyyy-MM-dd` completion history (automatic daily reset
+  /// happens naturally without ever erasing historical records).
+  final List<String> completedDates;
+
+  final DateTime createdAt;
+
+  Color get color => VesperColors.hexToColor(colorHex);
+  IconData get icon => VesperIcons.fromKey(iconKey);
+
+  static String dateKey(DateTime day) => TimeBlock.dateKey(day);
+
+  static DateTime _dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  String get scheduleLabel {
+    switch (frequency) {
+      case HabitFrequency.daily:
+        return 'Every day';
+      case HabitFrequency.weekly:
+        return '$weeklyTarget× per week';
+      case HabitFrequency.custom:
+        if (weekdays.length == 7) return 'Every day';
+        const names = {
+          1: 'Mon',
+          2: 'Tue',
+          3: 'Wed',
+          4: 'Thu',
+          5: 'Fri',
+          6: 'Sat',
+          7: 'Sun',
+        };
+        final sorted = List<int>.from(weekdays)..sort();
+        if (sorted.length == 5 &&
+            sorted.first == 1 &&
+            sorted.last == 5) {
+          return 'Weekdays';
+        }
+        return sorted.map((d) => names[d] ?? '').join(', ');
+    }
+  }
+
+  String? get reminderLabel {
+    final m = reminderMinutes;
+    if (m == null) return null;
+    return TimeBlock.formatMinutes(m);
+  }
+
+  bool isScheduledOn(DateTime date) {
+    final target = _dayOnly(date);
+    final created = _dayOnly(createdAt);
+    if (target.isBefore(created)) return false;
+
+    switch (frequency) {
+      case HabitFrequency.daily:
+      case HabitFrequency.weekly:
+        return true;
+      case HabitFrequency.custom:
+        return weekdays.contains(target.weekday);
+    }
+  }
+
+  bool isCompletedOn(DateTime date) {
+    return completedDates.contains(dateKey(date));
+  }
+
+  int completedInWeekOf(DateTime date) {
+    final d = _dayOnly(date);
+    final monday = d.subtract(Duration(days: d.weekday - 1));
+    var count = 0;
+    for (var i = 0; i < 7; i++) {
+      if (isCompletedOn(monday.add(Duration(days: i)))) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Current active streak up to [referenceDate] (defaults to today).
+  /// Allows today to remain incomplete without breaking yesterday's streak.
+  int currentStreak([DateTime? referenceDate]) {
+    final today = _dayOnly(referenceDate ?? DateTime.now());
+    final created = _dayOnly(createdAt);
+    final set = completedDates.toSet();
+    if (set.isEmpty) return 0;
+
+    if (frequency == HabitFrequency.weekly) {
+      var streakWeeks = 0;
+      var weekStart = today.subtract(Duration(days: today.weekday - 1));
+      var checkedCurrentWeek = false;
+      for (var w = 0; w < 104; w++) {
+        var count = 0;
+        for (var i = 0; i < 7; i++) {
+          if (set.contains(dateKey(weekStart.add(Duration(days: i))))) {
+            count++;
+          }
+        }
+        if (count >= weeklyTarget) {
+          streakWeeks++;
+        } else if (!checkedCurrentWeek) {
+          // Give grace if the current week is still in progress.
+        } else {
+          break;
+        }
+        checkedCurrentWeek = true;
+        weekStart = weekStart.subtract(const Duration(days: 7));
+        if (weekStart.add(const Duration(days: 6)).isBefore(created)) break;
+      }
+      return streakWeeks;
+    }
+
+    var streak = 0;
+    var cursor = today;
+    var graceUsed = false;
+
+    for (var i = 0; i < 730; i++) {
+      final key = dateKey(cursor);
+      final scheduled = frequency == HabitFrequency.daily ||
+          weekdays.contains(cursor.weekday);
+      if (scheduled) {
+        if (set.contains(key)) {
+          streak++;
+        } else if (i == 0 && !graceUsed) {
+          // Allow today to still be in progress without losing the streak.
+          graceUsed = true;
+        } else if (cursor.isBefore(created)) {
+          break;
+        } else {
+          break;
+        }
+      } else if (cursor.isBefore(created) && !set.contains(key)) {
+        break;
+      }
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+    return streak;
+  }
+
+  /// Longest historical streak across all recorded completions.
+  int longestStreak() {
+    if (completedDates.isEmpty) return 0;
+    final parsed = completedDates
+        .map(DateTime.tryParse)
+        .whereType<DateTime>()
+        .map(_dayOnly)
+        .toSet()
+        .toList()
+      ..sort();
+    if (parsed.isEmpty) return 0;
+
+    if (frequency == HabitFrequency.weekly) {
+      final weekCounts = <DateTime, int>{};
+      for (final d in parsed) {
+        final mon = d.subtract(Duration(days: d.weekday - 1));
+        weekCounts[mon] = (weekCounts[mon] ?? 0) + 1;
+      }
+      final qualified = weekCounts.entries
+          .where((e) => e.value >= weeklyTarget)
+          .map((e) => e.key)
+          .toList()
+        ..sort();
+      if (qualified.isEmpty) return 0;
+      var best = 1;
+      var run = 1;
+      for (var i = 1; i < qualified.length; i++) {
+        if (qualified[i].difference(qualified[i - 1]).inDays == 7) {
+          run++;
+          if (run > best) best = run;
+        } else {
+          run = 1;
+        }
+      }
+      return best;
+    }
+
+    final set = parsed.map(dateKey).toSet();
+    final start = parsed.first;
+    final end = parsed.last;
+    var best = 0;
+    var run = 0;
+    var cursor = start;
+    while (!cursor.isAfter(end)) {
+      final scheduled = frequency == HabitFrequency.daily ||
+          weekdays.contains(cursor.weekday);
+      if (scheduled) {
+        if (set.contains(dateKey(cursor))) {
+          run++;
+          if (run > best) best = run;
+        } else {
+          run = 0;
+        }
+      }
+      cursor = cursor.add(const Duration(days: 1));
+    }
+    return best;
+  }
+
+  int completedCountInLastDays(int days, [DateTime? referenceDate]) {
+    final today = _dayOnly(referenceDate ?? DateTime.now());
+    final set = completedDates.toSet();
+    var count = 0;
+    for (var i = 0; i < days; i++) {
+      final d = today.subtract(Duration(days: i));
+      if (set.contains(dateKey(d))) count++;
+    }
+    return count;
+  }
+
+  double completionRateInLastDays(int days, [DateTime? referenceDate]) {
+    final today = _dayOnly(referenceDate ?? DateTime.now());
+    final created = _dayOnly(createdAt);
+    final set = completedDates.toSet();
+
+    if (frequency == HabitFrequency.weekly) {
+      final weeks = (days / 7.0).clamp(1.0, 52.0);
+      final target = (weeklyTarget * weeks).round().clamp(1, days);
+      var done = 0;
+      for (var i = 0; i < days; i++) {
+        final d = today.subtract(Duration(days: i));
+        if (d.isBefore(created)) continue;
+        if (set.contains(dateKey(d))) done++;
+      }
+      return (done / target).clamp(0.0, 1.0);
+    }
+
+    var scheduled = 0;
+    var done = 0;
+    for (var i = 0; i < days; i++) {
+      final d = today.subtract(Duration(days: i));
+      if (d.isBefore(created)) continue;
+      if (frequency == HabitFrequency.daily || weekdays.contains(d.weekday)) {
+        scheduled++;
+        if (set.contains(dateKey(d))) done++;
+      }
+    }
+    if (scheduled == 0) return 0.0;
+    return (done / scheduled).clamp(0.0, 1.0);
+  }
+
+  Habit copyWith({
+    String? title,
+    String? notes,
+    String? categoryId,
+    String? iconKey,
+    String? colorHex,
+    HabitFrequency? frequency,
+    List<int>? weekdays,
+    int? weeklyTarget,
+    int? reminderMinutes,
+    bool clearReminder = false,
+    List<String>? completedDates,
+  }) {
+    return Habit(
+      id: id,
+      title: title ?? this.title,
+      notes: notes ?? this.notes,
+      categoryId: categoryId ?? this.categoryId,
+      iconKey: iconKey ?? this.iconKey,
+      colorHex: colorHex ?? this.colorHex,
+      frequency: frequency ?? this.frequency,
+      weekdays: weekdays ?? this.weekdays,
+      weeklyTarget: (weeklyTarget ?? this.weeklyTarget).clamp(1, 7),
+      reminderMinutes:
+          clearReminder ? null : (reminderMinutes ?? this.reminderMinutes),
+      completedDates: completedDates ?? this.completedDates,
+      createdAt: createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'notes': notes,
+        'categoryId': categoryId,
+        'iconKey': iconKey,
+        'colorHex': colorHex,
+        'frequency': frequency.name,
+        'weekdays': weekdays,
+        'weeklyTarget': weeklyTarget,
+        'reminderMinutes': reminderMinutes,
+        'completedDates': completedDates,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory Habit.fromJson(Map<String, dynamic> json) => Habit(
+        id: json['id'] as String,
+        title: json['title'] as String? ?? 'Habit',
+        notes: json['notes'] as String? ?? '',
+        categoryId: json['categoryId'] as String? ?? 'wellness',
+        iconKey: json['iconKey'] as String? ?? 'sparkles',
+        colorHex: json['colorHex'] as String? ?? '#D5FA65',
+        frequency: HabitFrequency.fromName(json['frequency'] as String?),
+        weekdays: (json['weekdays'] as List<dynamic>? ?? [1, 2, 3, 4, 5, 6, 7])
+            .map((e) => (e as num).toInt())
+            .where((d) => d >= 1 && d <= 7)
+            .toList(),
+        weeklyTarget: ((json['weeklyTarget'] as num?)?.toInt() ?? 3).clamp(1, 7),
+        reminderMinutes: (json['reminderMinutes'] as num?)?.toInt(),
+        completedDates: (json['completedDates'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+            DateTime.now(),
+      );
+}
+
+

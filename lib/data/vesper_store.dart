@@ -12,6 +12,7 @@ class VesperStore extends ChangeNotifier {
   static const String _focusKey = 'vesper_focus_sessions_v1';
   static const String _settingsKey = 'vesper_settings_v1';
   static const String _timeBlocksKey = 'vesper_time_blocks_v1';
+  static const String _habitsKey = 'vesper_habits_v1';
 
   final Uuid _uuid = const Uuid();
   SharedPreferences? _prefs;
@@ -20,6 +21,7 @@ class VesperStore extends ChangeNotifier {
   List<TaskCategory> _categories = [];
   List<FocusSessionRecord> _focusSessions = [];
   List<TimeBlock> _timeBlocks = [];
+  List<Habit> _habits = [];
   bool _initialized = false;
 
   // Focus Timer preferences
@@ -38,6 +40,7 @@ class VesperStore extends ChangeNotifier {
   List<FocusSessionRecord> get focusSessions =>
       List.unmodifiable(_focusSessions);
   List<TimeBlock> get timeBlocks => List.unmodifiable(_timeBlocks);
+  List<Habit> get habits => List.unmodifiable(_habits);
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -46,6 +49,7 @@ class VesperStore extends ChangeNotifier {
     final focusJson = _prefs?.getString(_focusKey);
     final settingsJson = _prefs?.getString(_settingsKey);
     final timeBlocksJson = _prefs?.getString(_timeBlocksKey);
+    final habitsJson = _prefs?.getString(_habitsKey);
 
     if (settingsJson != null) {
       final map = jsonDecode(settingsJson) as Map<String, dynamic>;
@@ -75,9 +79,18 @@ class VesperStore extends ChangeNotifier {
         _seedInitialTimeBlocks();
         await _persistTimeBlocks();
       }
+      if (habitsJson != null) {
+        _habits = (jsonDecode(habitsJson) as List<dynamic>)
+            .map((e) => Habit.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } else {
+        _seedInitialHabits();
+        await _persistHabits();
+      }
     } else {
       _seedInitialData();
       _seedInitialTimeBlocks();
+      _seedInitialHabits();
       await _persistAll();
     }
 
@@ -306,6 +319,68 @@ class VesperStore extends ChangeNotifier {
     ];
   }
 
+  void _seedInitialHabits() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    List<String> daysAgo(List<int> offsets) => offsets
+        .map((o) => Habit.dateKey(today.subtract(Duration(days: o))))
+        .toList();
+
+    _habits = [
+      Habit(
+        id: _uuid.v4(),
+        title: 'Morning hydration',
+        notes: 'Full glass of water right after waking up.',
+        categoryId: 'wellness',
+        iconKey: 'sparkles',
+        colorHex: '#D5FA65',
+        frequency: HabitFrequency.daily,
+        reminderMinutes: 7 * 60 + 30,
+        completedDates: daysAgo([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 15]),
+        createdAt: today.subtract(const Duration(days: 28)),
+      ),
+      Habit(
+        id: _uuid.v4(),
+        title: 'Read 20 pages',
+        notes: 'No screens during the last 30 minutes of the evening.',
+        categoryId: 'reading',
+        iconKey: 'book',
+        colorHex: '#7FA3C2',
+        frequency: HabitFrequency.daily,
+        reminderMinutes: 21 * 60 + 30,
+        completedDates: daysAgo([1, 2, 3, 5, 6, 7, 9, 11, 14, 15, 16]),
+        createdAt: today.subtract(const Duration(days: 24)),
+      ),
+      Habit(
+        id: _uuid.v4(),
+        title: 'Deep work sprint',
+        notes: 'One distraction-free 60-minute focus block.',
+        categoryId: 'work',
+        iconKey: 'bolt',
+        colorHex: '#D5FA65',
+        frequency: HabitFrequency.custom,
+        weekdays: const [1, 2, 3, 4, 5],
+        reminderMinutes: 9 * 60,
+        completedDates: daysAgo([1, 2, 3, 4, 7, 8, 9, 10, 11, 14]),
+        createdAt: today.subtract(const Duration(days: 21)),
+      ),
+      Habit(
+        id: _uuid.v4(),
+        title: 'Strength or cardio workout',
+        notes: 'Move for at least 30 minutes.',
+        categoryId: 'wellness',
+        iconKey: 'heart',
+        colorHex: '#7BC49A',
+        frequency: HabitFrequency.weekly,
+        weeklyTarget: 4,
+        reminderMinutes: 18 * 60,
+        completedDates: daysAgo([1, 3, 4, 7, 9, 11, 13, 16, 18]),
+        createdAt: today.subtract(const Duration(days: 26)),
+      ),
+    ];
+  }
+
   Future<void> _persistTasks() async {
     await _prefs?.setString(
       _tasksKey,
@@ -346,6 +421,13 @@ class VesperStore extends ChangeNotifier {
     );
   }
 
+  Future<void> _persistHabits() async {
+    await _prefs?.setString(
+      _habitsKey,
+      jsonEncode(_habits.map((h) => h.toJson()).toList()),
+    );
+  }
+
   Future<void> _persistAll() async {
     await Future.wait([
       _persistTasks(),
@@ -353,6 +435,7 @@ class VesperStore extends ChangeNotifier {
       _persistFocus(),
       _persistSettings(),
       _persistTimeBlocks(),
+      _persistHabits(),
     ]);
   }
 
@@ -882,6 +965,146 @@ class VesperStore extends ChangeNotifier {
     _timeBlocks.add(block);
     notifyListeners();
     await _persistTimeBlocks();
+  }
+
+  // Habit queries, stats & CRUD
+  Habit? habitById(String? id) {
+    if (id == null) return null;
+    for (final h in _habits) {
+      if (h.id == id) return h;
+    }
+    return null;
+  }
+
+  List<Habit> habitsDueOn(DateTime date) {
+    return _habits.where((h) => h.isScheduledOn(date)).toList();
+  }
+
+  int habitsCompletedCountOn(DateTime date) {
+    return habitsDueOn(date).where((h) => h.isCompletedOn(date)).length;
+  }
+
+  double dailyHabitProgress(DateTime date) {
+    final due = habitsDueOn(date);
+    if (due.isEmpty) return 0.0;
+    final done = due.where((h) => h.isCompletedOn(date)).length;
+    return (done / due.length).clamp(0.0, 1.0);
+  }
+
+  int get bestCurrentHabitStreak {
+    if (_habits.isEmpty) return 0;
+    return _habits
+        .map((h) => h.currentStreak())
+        .reduce((a, b) => a > b ? a : b);
+  }
+
+  int get bestLongestHabitStreak {
+    if (_habits.isEmpty) return 0;
+    return _habits
+        .map((h) => h.longestStreak())
+        .reduce((a, b) => a > b ? a : b);
+  }
+
+  double habitCompletionRateForDays(int days, [DateTime? referenceDate]) {
+    if (_habits.isEmpty) return 0.0;
+    final sum = _habits.fold<double>(
+      0.0,
+      (acc, h) => acc + h.completionRateInLastDays(days, referenceDate),
+    );
+    return (sum / _habits.length).clamp(0.0, 1.0);
+  }
+
+  /// Returns normalized heatmap intensity (0.0 .. 1.0) per date key
+  /// for the most recent [days] days ending on [endDate].
+  Map<String, double> habitHeatmapIntensities(int days, [DateTime? endDate]) {
+    final end = endDate ?? DateTime.now();
+    final endDay = DateTime(end.year, end.month, end.day);
+    final result = <String, double>{};
+    for (var i = days - 1; i >= 0; i--) {
+      final d = endDay.subtract(Duration(days: i));
+      final key = Habit.dateKey(d);
+      final due = _habits.where((h) => h.isScheduledOn(d)).toList();
+      if (due.isEmpty) {
+        result[key] = 0.0;
+      } else {
+        final done = due.where((h) => h.isCompletedOn(d)).length;
+        result[key] = (done / due.length).clamp(0.0, 1.0);
+      }
+    }
+    return result;
+  }
+
+  Future<Habit> addHabit({
+    required String title,
+    String notes = '',
+    String categoryId = 'wellness',
+    String iconKey = 'sparkles',
+    String colorHex = '#D5FA65',
+    HabitFrequency frequency = HabitFrequency.daily,
+    List<int> weekdays = const [1, 2, 3, 4, 5, 6, 7],
+    int weeklyTarget = 3,
+    int? reminderMinutes,
+  }) async {
+    final now = DateTime.now();
+    final habit = Habit(
+      id: _uuid.v4(),
+      title: title.trim(),
+      notes: notes.trim(),
+      categoryId: categoryId,
+      iconKey: iconKey,
+      colorHex: colorHex,
+      frequency: frequency,
+      weekdays: frequency == HabitFrequency.daily
+          ? const [1, 2, 3, 4, 5, 6, 7]
+          : (weekdays.isEmpty ? const [1, 2, 3, 4, 5] : weekdays),
+      weeklyTarget: weeklyTarget.clamp(1, 7),
+      reminderMinutes: reminderMinutes,
+      completedDates: const [],
+      createdAt: DateTime(now.year, now.month, now.day),
+    );
+    _habits.add(habit);
+    notifyListeners();
+    await _persistHabits();
+    return habit;
+  }
+
+  Future<void> updateHabit(Habit updated) async {
+    final idx = _habits.indexWhere((h) => h.id == updated.id);
+    if (idx == -1) return;
+    _habits[idx] = updated;
+    notifyListeners();
+    await _persistHabits();
+  }
+
+  Future<void> toggleHabitOnDate(String habitId, DateTime date) async {
+    final idx = _habits.indexWhere((h) => h.id == habitId);
+    if (idx == -1) return;
+    final current = _habits[idx];
+    final key = Habit.dateKey(date);
+    final nextDates = List<String>.from(current.completedDates);
+    if (nextDates.contains(key)) {
+      nextDates.remove(key);
+    } else {
+      nextDates.add(key);
+    }
+    _habits[idx] = current.copyWith(completedDates: nextDates);
+    notifyListeners();
+    await _persistHabits();
+  }
+
+  Future<Habit?> deleteHabit(String habitId) async {
+    final idx = _habits.indexWhere((h) => h.id == habitId);
+    if (idx == -1) return null;
+    final removed = _habits.removeAt(idx);
+    notifyListeners();
+    await _persistHabits();
+    return removed;
+  }
+
+  Future<void> restoreHabit(Habit habit) async {
+    _habits.add(habit);
+    notifyListeners();
+    await _persistHabits();
   }
 }
 
