@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (gitignored) for consistent local release builds.
+# NEVER commit android/key.properties or any *.jks / *.keystore file to GitHub.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=vesper
+storeFile=/absolute/path/to/vesper-release.jks

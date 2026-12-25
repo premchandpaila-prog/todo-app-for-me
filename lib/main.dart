@@ -7,10 +7,12 @@ import 'screens/focus_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/today_screen.dart';
 import 'screens/upcoming_screen.dart';
+import 'services/update_service.dart';
 import 'theme/vesper_theme.dart';
 import 'widgets/custom_bottom_nav.dart';
 import 'widgets/task_editor_sheet.dart';
 import 'widgets/time_block_editor_sheet.dart';
+import 'widgets/update_dialog.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -88,15 +90,36 @@ class VesperShell extends StatefulWidget {
 }
 
 class _VesperShellState extends State<VesperShell> {
+  final UpdateService _updateService = UpdateService();
   int _tabIndex = 0;
   TodayViewMode _todayMode = TodayViewMode.tasks;
   late DateTime _timelineDate;
+  bool _updateCheckStarted = false;
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
     _timelineDate = DateTime(now.year, now.month, now.day);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkForUpdatesSilently();
+    });
+  }
+
+  Future<void> _checkForUpdatesSilently() async {
+    if (_updateCheckStarted ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _updateCheckStarted = true;
+    final info = await _updateService.checkForUpdate(throwOnError: false);
+    if (!mounted || info == null) return;
+    await showUpdateAvailableSheet(
+      context: context,
+      service: _updateService,
+      info: info,
+    );
   }
 
   void _startFocusOnTask(TodoTask task) {

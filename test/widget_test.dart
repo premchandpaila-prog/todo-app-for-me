@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vesper_todo/data/vesper_store.dart';
 import 'package:vesper_todo/main.dart';
 import 'package:vesper_todo/models/todo_models.dart';
+import 'package:vesper_todo/services/update_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -149,5 +150,65 @@ void main() {
     expect(find.text('PLANNED TIME'), findsOneWidget);
     expect(find.text('FREE TIME'), findsOneWidget);
     expect(find.text('Add Time Block'), findsOneWidget);
+  });
+
+  test('UpdateService compares versions and validates trusted HTTPS URLs', () {
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.2.0',
+        currentVersion: '1.1.0',
+        currentBuildNumber: 2,
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.1.0+12',
+        currentVersion: '1.1.0',
+        currentBuildNumber: 2,
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.1.0',
+        currentVersion: '1.1.0',
+        currentBuildNumber: 2,
+      ),
+      isFalse,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.0.9',
+        currentVersion: '1.1.0',
+        currentBuildNumber: 2,
+      ),
+      isFalse,
+    );
+
+    expect(
+      UpdateService.isTrustedHttpsUrl(
+        'https://github.com/premchandpaila-prog/todo-app-for-me/releases/download/v1.2.0/app-release.apk',
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isTrustedHttpsUrl(
+        'https://objects.githubusercontent.com/some-asset/app-release.apk',
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isTrustedHttpsUrl(
+        'http://github.com/premchandpaila-prog/todo-app-for-me/app-release.apk',
+      ),
+      isFalse,
+    );
+    expect(
+      UpdateService.isTrustedHttpsUrl(
+        'https://evil.example.com/app-release.apk',
+      ),
+      isFalse,
+    );
   });
 }

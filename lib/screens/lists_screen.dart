@@ -5,6 +5,8 @@ import '../models/todo_models.dart';
 import '../theme/vesper_theme.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
+import '../services/update_service.dart';
+import '../widgets/update_dialog.dart';
 
 class ListsScreen extends StatelessWidget {
   const ListsScreen({
@@ -92,6 +94,39 @@ class ListsScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  IconButton(
+                    tooltip: 'Check for updates',
+                    onPressed: () async {
+                      HapticFeedback.selectionClick();
+                      final messenger = ScaffoldMessenger.of(context);
+                      final service = UpdateService();
+                      final info = await service.checkForUpdate(
+                        throwOnError: false,
+                      );
+                      if (!context.mounted) return;
+                      if (info != null) {
+                        await showUpdateAvailableSheet(
+                          context: context,
+                          service: service,
+                          info: info,
+                        );
+                      } else {
+                        messenger.clearSnackBars();
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            duration: Duration(milliseconds: 2200),
+                            content: Text('Vesper is up to date.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.system_update_alt_rounded,
+                      size: 19,
+                      color: VesperColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   FilledButton.tonalIcon(
                     onPressed: () {
                       HapticFeedback.selectionClick();
