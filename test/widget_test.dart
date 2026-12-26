@@ -253,6 +253,103 @@ void main() {
       ),
       isFalse,
     );
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.2.4',
+        currentVersion: '1.2.4',
+        currentBuildNumber: 7,
+        remoteVersionCode: 15,
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        remoteTag: 'v1.9.9',
+        currentVersion: '1.2.4',
+        currentBuildNumber: 15,
+        remoteVersionCode: 14,
+      ),
+      isFalse,
+    );
+  });
+
+  test('UpdateService parses metadata, ignores drafts/prereleases, and respects snooze',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    const sha =
+        'a3f1c8d9e2b4567890abcdef1234567890abcdef1234567890abcdef12345678';
+
+    final baseRelease = <String, dynamic>{
+      'tag_name': 'v1.3.0+20',
+      'name': 'Vesper v1.3.0',
+      'draft': false,
+      'prerelease': false,
+      'html_url':
+          'https://github.com/premchandpaila-prog/todo-app-for-me/releases/tag/v1.3.0+20',
+      'body': '### What\'s New\n- Faster updates\n---\n**SHA-256:** `$sha`',
+      'assets': [
+        {
+          'name': 'Vesper-v1.3.0-20.apk',
+          'browser_download_url':
+              'https://github.com/premchandpaila-prog/todo-app-for-me/releases/download/v1.3.0+20/Vesper-v1.3.0-20.apk',
+          'size': 24 * 1024 * 1024,
+        },
+      ],
+    };
+
+    // Draft & prerelease must be ignored
+    expect(
+      UpdateService.parseReleasePayload(
+        releaseData: {...baseRelease, 'draft': true},
+        currentVersion: '1.2.4',
+        currentBuildNumber: 7,
+      ),
+      isNull,
+    );
+    expect(
+      UpdateService.parseReleasePayload(
+        releaseData: {...baseRelease, 'prerelease': true},
+        currentVersion: '1.2.4',
+        currentBuildNumber: 7,
+      ),
+      isNull,
+    );
+
+    // Valid release with update-metadata.json
+    final info = UpdateService.parseReleasePayload(
+      releaseData: baseRelease,
+      currentVersion: '1.2.4',
+      currentBuildNumber: 7,
+      metadataJson: {
+        'versionCode': 20,
+        'versionName': '1.3.0',
+        'sha256': sha,
+        'releaseNotes': '- Added verified in-app updates',
+        'apkSizeBytes': 25165824,
+      },
+    );
+    expect(info, isNotNull);
+    expect(info!.latestVersion, '1.3.0');
+    expect(info.latestVersionCode, 20);
+    expect(info.sha256, sha);
+    expect(info.releaseNotes, '- Added verified in-app updates');
+    expect(info.formattedSize, '24.0 MB');
+
+    // Downgrade / equal versionCode must be ignored
+    expect(
+      UpdateService.parseReleasePayload(
+        releaseData: baseRelease,
+        currentVersion: '1.3.0',
+        currentBuildNumber: 20,
+      ),
+      isNull,
+    );
+
+    // Remind Me Later snooze & session suppression
+    final service = UpdateService();
+    expect(await service.shouldShowAutoPopup(info), isTrue);
+    await service.remindMeLater(info);
+    expect(await service.shouldShowAutoPopup(info), isFalse);
   });
 
   test('Habit supports schedules, streaks, date-keyed reset, heatmap & persistence',

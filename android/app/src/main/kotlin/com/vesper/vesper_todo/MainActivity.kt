@@ -2,7 +2,9 @@ package com.vesper.vesper_todo
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +16,8 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private val updaterChannel = "com.vesper.vesper_todo/updater"
@@ -48,20 +52,59 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannel)
             .setMethodCallHandler { call, result ->
-                if (call.method == "installApk") {
-                    val path = call.argument<String>("path")
-                    if (path.isNullOrBlank()) {
-                        result.error("INVALID_PATH", "APK path is required.", null)
-                        return@setMethodCallHandler
+                when (call.method) {
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_PATH", "APK path is required.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val status = launchApkInstaller(path)
+                            result.success(status)
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message, null)
+                        }
                     }
-                    try {
-                        val status = launchApkInstaller(path)
-                        result.success(status)
-                    } catch (e: Exception) {
-                        result.error("INSTALL_FAILED", e.message, null)
+                    "verifyApk" -> {
+                        val path = call.argument<String>("path")
+                        val expectedSha256 = call.argument<String>("expectedSha256")
+                        if (path.isNullOrBlank()) {
+                            result.success(
+                                mapOf(
+                                    "valid" to false,
+                                    "errorCode" to "INVALID_PATH",
+                                    "errorMessage" to "Downloaded APK path is missing."
+                                )
+                            )
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(verifyDownloadedApk(path, expectedSha256))
+                        } catch (e: Exception) {
+                            result.success(
+                                mapOf(
+                                    "valid" to false,
+                                    "errorCode" to "VERIFY_ERROR",
+                                    "errorMessage" to (e.message ?: "Failed to verify APK integrity.")
+                                )
+                            )
+                        }
                     }
-                } else {
-                    result.notImplemented()
+                    "canInstallPackages" -> {
+                        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                        result.success(allowed)
+                    }
+                    "openInstallPermissionSettings" -> {
+                        try {
+                            openUnknownAppsSettings()
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_ERROR", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
                 }
             }
 
@@ -137,16 +180,136 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun launchApkInstaller(path: String): String {
+    private fun canonicalUpdateFile(path: String): File {
         val updatesDir = File(cacheDir, "updates").canonicalFile
         val apkFile = File(path).canonicalFile
         if (!apkFile.exists() || !apkFile.path.startsWith(updatesDir.path)) {
             throw SecurityException("Update APK must exist inside the app updates cache directory.")
         }
+        return apkFile
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !packageManager.canRequestPackageInstalls()
+    private fun computeSha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
+        val signatures: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            pkgInfo.signatures ?: emptyArray()
+        }
+        return signatures.map { sig ->
+            val md = MessageDigest.getInstance("SHA-256")
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getVersionCode(pkgInfo: PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            pkgInfo.versionCode.toLong()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyDownloadedApk(path: String, expectedSha256: String?): Map<String, Any?> {
+        val apkFile = canonicalUpdateFile(path)
+        val actualSha256 = computeSha256Hex(apkFile)
+
+        if (!expectedSha256.isNullOrBlank() &&
+            !actualSha256.equals(expectedSha256.trim(), ignoreCase = true)
         ) {
+            return mapOf(
+                "valid" to false,
+                "sha256" to actualSha256,
+                "errorCode" to "CHECKSUM_MISMATCH",
+                "errorMessage" to "Downloaded file checksum verification failed. Please retry."
+            )
+        }
+
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+        val archiveInfo = packageManager.getPackageArchiveInfo(apkFile.path, flags)
+            ?: return mapOf(
+                "valid" to false,
+                "sha256" to actualSha256,
+                "errorCode" to "INVALID_APK",
+                "errorMessage" to "The downloaded file is not a valid Android package."
+            )
+
+        val installedInfo = packageManager.getPackageInfo(packageName, flags)
+
+        if (archiveInfo.packageName != packageName) {
+            return mapOf(
+                "valid" to false,
+                "sha256" to actualSha256,
+                "packageName" to archiveInfo.packageName,
+                "errorCode" to "PACKAGE_MISMATCH",
+                "errorMessage" to "Package name mismatch. Update rejected for safety."
+            )
+        }
+
+        val archiveVersionCode = getVersionCode(archiveInfo)
+        val installedVersionCode = getVersionCode(installedInfo)
+        if (archiveVersionCode <= installedVersionCode) {
+            return mapOf(
+                "valid" to false,
+                "sha256" to actualSha256,
+                "versionCode" to archiveVersionCode,
+                "versionName" to archiveInfo.versionName,
+                "errorCode" to "VERSION_NOT_NEWER",
+                "errorMessage" to "Downloaded version is not newer than the installed version."
+            )
+        }
+
+        val installedSigners = extractSigningDigests(installedInfo)
+        val archiveSigners = extractSigningDigests(archiveInfo)
+        if (installedSigners.isEmpty() || archiveSigners.isEmpty() ||
+            installedSigners.intersect(archiveSigners).isEmpty()
+        ) {
+            return mapOf(
+                "valid" to false,
+                "sha256" to actualSha256,
+                "versionCode" to archiveVersionCode,
+                "versionName" to archiveInfo.versionName,
+                "errorCode" to "SIGNATURE_MISMATCH",
+                "errorMessage" to "Signing certificate does not match the installed app. Update rejected to protect your data."
+            )
+        }
+
+        return mapOf(
+            "valid" to true,
+            "sha256" to actualSha256,
+            "packageName" to archiveInfo.packageName,
+            "versionCode" to archiveVersionCode,
+            "versionName" to archiveInfo.versionName
+        )
+    }
+
+    private fun openUnknownAppsSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val settingsIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:$packageName")
@@ -154,6 +317,16 @@ class MainActivity : FlutterActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(settingsIntent)
+        }
+    }
+
+    private fun launchApkInstaller(path: String): String {
+        val apkFile = canonicalUpdateFile(path)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            openUnknownAppsSettings()
             return "needs_permission"
         }
 

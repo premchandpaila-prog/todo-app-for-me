@@ -99,7 +99,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   TodayViewMode _todayMode = TodayViewMode.tasks;
   late DateTime _timelineDate;
-  bool _updateCheckStarted = false;
+  bool _updateDialogOpen = false;
   bool _notificationsInitialized = false;
 
   @override
@@ -110,7 +110,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
     final now = DateTime.now();
     _timelineDate = DateTime(now.year, now.month, now.day);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkForUpdatesSilently();
+      _handlePostUpdateAndCheck();
       _initNotifications();
     });
   }
@@ -126,6 +126,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.store.initialized) {
       _syncNotifications();
+      _checkForUpdatesSilently(force: false);
     }
   }
 
@@ -198,20 +199,44 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _checkForUpdatesSilently() async {
-    if (_updateCheckStarted ||
+  Future<void> _handlePostUpdateAndCheck() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final upgradedVersion = await _updateService.detectPostUpdateSuccess();
+    if (mounted && upgradedVersion != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text('Vesper updated to v$upgradedVersion'),
+        ),
+      );
+    }
+    await _checkForUpdatesSilently(force: true);
+  }
+
+  Future<void> _checkForUpdatesSilently({required bool force}) async {
+    if (_updateDialogOpen ||
         kIsWeb ||
         defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    _updateCheckStarted = true;
-    final info = await _updateService.checkForUpdate(throwOnError: false);
-    if (!mounted || info == null) return;
-    await showUpdateAvailableSheet(
-      context: context,
-      service: _updateService,
-      info: info,
+    final info = await _updateService.checkForUpdate(
+      throwOnError: false,
+      force: force,
     );
+    if (!mounted || info == null || _updateDialogOpen) return;
+    if (!await _updateService.shouldShowAutoPopup(info)) return;
+    if (!mounted || _updateDialogOpen) return;
+
+    _updateDialogOpen = true;
+    try {
+      await showUpdateAvailableSheet(
+        context: context,
+        service: _updateService,
+        info: info,
+      );
+    } finally {
+      _updateDialogOpen = false;
+    }
   }
 
   void _startFocusOnTask(TodoTask task) {
@@ -341,6 +366,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
                     ListsScreen(
                       store: widget.store,
                       onStartFocus: _startFocusOnTask,
+                      updateService: _updateService,
                     ),
                     FocusScreen(store: widget.store),
                   ],
