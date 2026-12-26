@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
-import '../theme/vesper_motion.dart';
 import '../theme/vesper_theme.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
@@ -29,7 +28,7 @@ class ListsScreen extends StatelessWidget {
     bool showClearCompleted = false,
   }) {
     Navigator.of(context).push(
-      VesperPageRoute<void>(
+      MaterialPageRoute<void>(
         builder: (_) => _CollectionDetailPage(
           store: store,
           title: title,

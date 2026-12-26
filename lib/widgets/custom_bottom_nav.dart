@@ -1,7 +1,6 @@
 import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import '../theme/vesper_motion.dart';
 import '../theme/vesper_theme.dart';
 
 class CustomBottomNav extends StatelessWidget {
@@ -20,12 +19,7 @@ class CustomBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        0,
-        16,
-        bottomPadding > 0 ? bottomPadding : 14,
-      ),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPadding > 0 ? bottomPadding : 14),
       child: Row(
         children: [
           Expanded(
@@ -44,59 +38,52 @@ class CustomBottomNav extends StatelessWidget {
                       width: 1,
                     ),
                   ),
-                  child: VesperSpringNavIndicator(
-                    index: currentIndex,
-                    count: 5,
-                    color: VesperColors.amberSoft,
-                    borderRadius: 14,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _NavItem(
-                          icon: Icons.wb_sunny_outlined,
-                          activeIcon: Icons.wb_sunny_rounded,
-                          label: 'Today',
-                          selected: currentIndex == 0,
-                          onTap: () => onSelectTab(0),
-                        ),
-                        _NavItem(
-                          icon: Icons.calendar_month_outlined,
-                          activeIcon: Icons.calendar_month_rounded,
-                          label: 'Plan',
-                          selected: currentIndex == 1,
-                          onTap: () => onSelectTab(1),
-                        ),
-                        _NavItem(
-                          icon: Icons.local_fire_department_outlined,
-                          activeIcon: Icons.local_fire_department_rounded,
-                          label: 'Habits',
-                          selected: currentIndex == 2,
-                          onTap: () => onSelectTab(2),
-                        ),
-                        _NavItem(
-                          icon: Icons.grid_view_outlined,
-                          activeIcon: Icons.grid_view_rounded,
-                          label: 'Lists',
-                          selected: currentIndex == 3,
-                          onTap: () => onSelectTab(3),
-                        ),
-                        _NavItem(
-                          icon: Icons.timelapse_outlined,
-                          activeIcon: Icons.timelapse_rounded,
-                          label: 'Focus',
-                          selected: currentIndex == 4,
-                          onTap: () => onSelectTab(4),
-                        ),
-                      ],
-                    ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _NavItem(
+                        icon: Icons.wb_sunny_outlined,
+                        activeIcon: Icons.wb_sunny_rounded,
+                        label: 'Today',
+                        selected: currentIndex == 0,
+                        onTap: () => onSelectTab(0),
+                      ),
+                      _NavItem(
+                        icon: Icons.calendar_month_outlined,
+                        activeIcon: Icons.calendar_month_rounded,
+                        label: 'Plan',
+                        selected: currentIndex == 1,
+                        onTap: () => onSelectTab(1),
+                      ),
+                      _NavItem(
+                        icon: Icons.local_fire_department_outlined,
+                        activeIcon: Icons.local_fire_department_rounded,
+                        label: 'Habits',
+                        selected: currentIndex == 2,
+                        onTap: () => onSelectTab(2),
+                      ),
+                      _NavItem(
+                        icon: Icons.grid_view_outlined,
+                        activeIcon: Icons.grid_view_rounded,
+                        label: 'Lists',
+                        selected: currentIndex == 3,
+                        onTap: () => onSelectTab(3),
+                      ),
+                      _NavItem(
+                        icon: Icons.timelapse_outlined,
+                        activeIcon: Icons.timelapse_rounded,
+                        label: 'Focus',
+                        selected: currentIndex == 4,
+                        onTap: () => onSelectTab(4),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
           const SizedBox(width: 10),
-          VesperPressable(
-            scaleDown: 0.90,
+          GestureDetector(
             onTap: () {
               HapticFeedback.mediumImpact();
               onQuickAdd();
@@ -145,32 +132,30 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dur = VesperMotion.duration(context, VesperMotion.fast);
     return Expanded(
-      child: VesperPressable(
-        scaleDown: 0.92,
+      child: GestureDetector(
         onTap: () {
           HapticFeedback.selectionClick();
           onTap();
         },
+        behavior: HitTestBehavior.opaque,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            SizedBox(
-              height: 27,
-              child: Center(
-                child: AnimatedScale(
-                  scale: selected ? 1.08 : 1.0,
-                  duration: dur,
-                  curve: VesperMotion.standard,
-                  child: Icon(
-                    selected ? activeIcon : icon,
-                    size: 19,
-                    color: selected
-                        ? VesperColors.amberLight
-                        : VesperColors.textTertiary,
-                  ),
-                ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: selected ? VesperColors.amberSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                selected ? activeIcon : icon,
+                size: 19,
+                color: selected
+                    ? VesperColors.amberLight
+                    : VesperColors.textTertiary,
               ),
             ),
             const SizedBox(height: 2),

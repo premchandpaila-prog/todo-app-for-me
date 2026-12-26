@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../models/todo_models.dart';
-import '../theme/vesper_motion.dart';
 import '../theme/vesper_theme.dart';
 import 'vesper_checkbox.dart';
 
@@ -111,14 +110,14 @@ class _TaskCardState extends State<TaskCard> {
           icon: Icons.delete_outline_rounded,
           label: 'Delete',
         ),
-        child: VesperPressable(
-          scaleDown: 0.985,
-          onTap: widget.onTap,
-          child: Material(
-            color: Colors.transparent,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(18),
             child: AnimatedContainer(
-              duration: VesperMotion.duration(context, VesperMotion.fast),
-              curve: VesperMotion.standard,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
               padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
               decoration: BoxDecoration(
                 color: task.isCompleted
