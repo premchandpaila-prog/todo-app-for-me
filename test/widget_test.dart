@@ -262,9 +262,10 @@ void main() {
 
     expect(store.habits, isEmpty);
 
-    final day0 = DateTime(2026, 12, 25);
-    final day1 = DateTime(2026, 12, 24);
-    final day2 = DateTime(2026, 12, 23);
+    final now = DateTime.now();
+    final day0 = DateTime(now.year, now.month, now.day);
+    final day1 = day0.subtract(const Duration(days: 1));
+    final day2 = day0.subtract(const Duration(days: 2));
 
     final created = await store.addHabit(
       title: 'Evening journaling',
@@ -286,7 +287,7 @@ void main() {
     expect(updated.longestStreak(), 3);
 
     // Next day automatically appears unchecked while preserving prior history
-    final tomorrow = DateTime(2026, 12, 26);
+    final tomorrow = day0.add(const Duration(days: 1));
     expect(updated.isCompletedOn(tomorrow), isFalse);
     expect(updated.completedDates.length, 3);
 
