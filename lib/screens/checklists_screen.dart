@@ -9,6 +9,7 @@ import '../widgets/about_update_sheet.dart';
 import '../widgets/event_color_picker.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/vesper_checkbox.dart';
+import '../widgets/vesper_menus.dart';
 
 Future<void> showChecklistEditorSheet({
   required BuildContext context,
@@ -355,14 +356,13 @@ class _ChecklistCard extends StatelessWidget {
                         color: accent,
                       ),
                     ),
-                  PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
+                  VesperPopupMenuButton<String>(
+                    tooltip: 'Checklist options',
+                    icon: Icons.more_vert_rounded,
                     iconSize: 18,
-                    color: VesperColors.surfaceRaised,
-                    icon: const Icon(
-                      Icons.more_vert_rounded,
-                      color: VesperColors.textTertiary,
-                    ),
+                    iconColor: VesperColors.textTertiary,
+                    minWidth: 212,
+                    buttonSize: 30,
                     onSelected: (value) {
                       switch (value) {
                         case 'pin':
@@ -379,27 +379,41 @@ class _ChecklistCard extends StatelessWidget {
                           onDelete();
                       }
                     },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
+                    items: [
+                      VesperPopupMenuItem(
                         value: 'pin',
-                        child: Text(checklist.isPinned ? 'Unpin' : 'Pin'),
+                        label: checklist.isPinned ? 'Unpin' : 'Pin',
+                        icon: checklist.isPinned
+                            ? Icons.push_pin_rounded
+                            : Icons.push_pin_outlined,
+                        accentColor: checklist.isPinned ? accent : null,
                       ),
-                      const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      const PopupMenuItem(
+                      const VesperPopupMenuItem(
+                        value: 'edit',
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                      ),
+                      const VesperPopupMenuItem(
                         value: 'duplicate',
-                        child: Text('Duplicate'),
+                        label: 'Duplicate',
+                        icon: Icons.copy_outlined,
                       ),
-                      const PopupMenuItem(
+                      const VesperPopupMenuItem(
                         value: 'reset',
-                        child: Text('Reset checkboxes'),
+                        label: 'Reset checkboxes',
+                        icon: Icons.restart_alt_rounded,
                       ),
-                      const PopupMenuItem(value: 'share', child: Text('Share')),
-                      const PopupMenuItem(
+                      const VesperPopupMenuItem(
+                        value: 'share',
+                        label: 'Share',
+                        icon: Icons.share_outlined,
+                      ),
+                      const VesperPopupMenuItem(
                         value: 'delete',
-                        child: Text(
-                          'Delete',
-                          style: TextStyle(color: VesperColors.terracotta),
-                        ),
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        isDestructive: true,
+                        dividerBefore: true,
                       ),
                     ],
                   ),

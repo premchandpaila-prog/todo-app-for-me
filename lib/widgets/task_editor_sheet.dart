@@ -8,6 +8,7 @@ import '../theme/vesper_theme.dart';
 import 'event_color_picker.dart';
 import 'reminder_picker_sheet.dart';
 import 'time_block_editor_sheet.dart';
+import 'vesper_menus.dart';
 
 Future<void> showTaskEditorSheet({
   required BuildContext context,
@@ -522,6 +523,12 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           backgroundColor: VesperColors.surfaceElevated,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(22),
+                            side: const BorderSide(
+                              color: VesperColors.hairlineStrong,
+                            ),
+                          ),
                           title: Text(
                             'New task list',
                             style: VesperText.sans(
@@ -545,6 +552,12 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                           actions: [
                             TextButton(
                               onPressed: () => Navigator.of(ctx).pop(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: VesperColors.textSecondary,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
                               child: const Text('Cancel'),
                             ),
                             ElevatedButton(
@@ -556,6 +569,9 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                                 backgroundColor: VesperColors.amber,
                                 foregroundColor: const Color(0xFF171B10),
                                 elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
                               ),
                               child: const Text('Create'),
                             ),
@@ -599,54 +615,29 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                 ],
               ),
               const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                key: ValueKey(_categoryId),
-                initialValue: widget.store.categories
+              VesperDropdownField<String>(
+                value: widget.store.categories
                         .any((c) => c.id == _categoryId)
                     ? _categoryId
                     : 'general',
-                dropdownColor: VesperColors.surfaceRaised,
-                style: VesperText.sans(
-                  size: 13.5,
-                  color: VesperColors.textPrimary,
-                ),
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                ),
-                items: [
+                placeholder: 'General (None)',
+                options: [
                   if (!widget.store.categories.any((c) => c.id == 'general'))
-                    const DropdownMenuItem<String>(
+                    const VesperDropdownOption<String>(
                       value: 'general',
-                      child: Text('General (None)'),
+                      label: 'General (None)',
+                      icon: Icons.layers_outlined,
                     ),
                   ...widget.store.categories.map(
-                    (cat) => DropdownMenuItem<String>(
+                    (cat) => VesperDropdownOption<String>(
                       value: cat.id,
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: cat.color,
-                            ),
-                          ),
-                          const SizedBox(width: 9),
-                          Text(cat.name),
-                        ],
-                      ),
+                      label: cat.name,
+                      dotColor: cat.color,
                     ),
                   ),
                 ],
                 onChanged: (val) {
-                  if (val != null) {
-                    HapticFeedback.selectionClick();
-                    setState(() => _categoryId = val);
-                  }
+                  setState(() => _categoryId = val);
                 },
               ),
 

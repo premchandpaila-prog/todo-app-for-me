@@ -41,6 +41,10 @@ class ReminderSelector extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: VesperColors.surfaceElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
+        ),
         title: Text(
           'Custom reminder',
           style: VesperText.sans(
@@ -66,6 +70,12 @@ class ReminderSelector extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
+            style: TextButton.styleFrom(
+              foregroundColor: VesperColors.textSecondary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
             child: Text(
               'Cancel',
               style: VesperText.sans(
@@ -85,6 +95,9 @@ class ReminderSelector extends StatelessWidget {
               backgroundColor: VesperColors.amber,
               foregroundColor: const Color(0xFF171B10),
               elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             child: Text(
               'Set',

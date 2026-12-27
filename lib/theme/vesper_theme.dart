@@ -252,6 +252,38 @@ class VesperTheme {
           side: const BorderSide(color: VesperColors.hairlineStrong),
         ),
       ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: VesperColors.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        shadowColor: Colors.black.withValues(alpha: 0.45),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
+        ),
+        textStyle: VesperText.sans(
+          size: 13.8,
+          weight: FontWeight.w500,
+          color: VesperColors.textPrimary,
+        ),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor:
+              const WidgetStatePropertyAll(VesperColors.surfaceElevated),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(10),
+          shadowColor:
+              WidgetStatePropertyAll(Colors.black.withValues(alpha: 0.45)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: VesperColors.hairlineStrong),
+            ),
+          ),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: VesperColors.surfaceRaised,
         contentTextStyle: VesperText.sans(
@@ -384,6 +416,30 @@ class VesperTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
           side: const BorderSide(color: VesperColors.lightBorder),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: VesperColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: VesperColors.lightBorder),
+        ),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor:
+              const WidgetStatePropertyAll(VesperColors.lightSurface),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(8),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: VesperColors.lightBorder),
+            ),
+          ),
         ),
       ),
     );

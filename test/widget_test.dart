@@ -1,10 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vesper_todo/data/vesper_store.dart';
 import 'package:vesper_todo/main.dart';
 import 'package:vesper_todo/models/todo_models.dart';
 import 'package:vesper_todo/services/notification_service.dart';
 import 'package:vesper_todo/services/update_service.dart';
+import 'package:vesper_todo/theme/vesper_theme.dart';
+import 'package:vesper_todo/widgets/custom_bottom_nav.dart';
+import 'package:vesper_todo/widgets/vesper_menus.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -914,5 +918,105 @@ void main() {
     );
     expect(failure.success, isFalse);
     expect(failure.errorMessage, isNotNull);
+  });
+
+  testWidgets('VesperPopupMenuButton, VesperDropdownField, and CustomBottomNav render cleanly',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    String? menuPicked;
+    String dropdownValue = 'work';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: VesperTheme.dark(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: VesperPopupMenuButton<String>(
+                      onSelected: (v) => menuPicked = v,
+                      items: const [
+                        VesperPopupMenuItem(
+                          value: 'edit',
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                        ),
+                        VesperPopupMenuItem(
+                          value: 'delete',
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          isDestructive: true,
+                          dividerBefore: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  VesperDropdownField<String>(
+                    value: dropdownValue,
+                    options: const [
+                      VesperDropdownOption(
+                        value: 'general',
+                        label: 'General (None)',
+                        icon: Icons.layers_outlined,
+                      ),
+                      VesperDropdownOption(
+                        value: 'work',
+                        label: 'Work',
+                        dotColor: VesperColors.amber,
+                      ),
+                      VesperDropdownOption(
+                        value: 'personal',
+                        label: 'Personal',
+                        dotColor: VesperColors.slate,
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => dropdownValue = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          bottomNavigationBar: CustomBottomNav(
+            currentIndex: 3,
+            onSelectTab: (_) {},
+            onQuickAdd: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Bottom nav displays full 'Checklists' label without truncation
+    expect(find.text('Checklists'), findsOneWidget);
+    expect(find.textContaining('…'), findsNothing);
+
+    // Popup menu opens with outline icons and destructive Delete
+    await tester.tap(find.byIcon(Icons.more_vert_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(menuPicked, 'delete');
+
+    // Dropdown opens with lime checkmark and updates selection
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    await tester.tap(find.text('Personal'));
+    await tester.pumpAndSettle();
+    expect(dropdownValue, 'personal');
+    expect(tester.takeException(), isNull);
   });
 }
