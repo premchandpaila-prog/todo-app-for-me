@@ -1,13 +1,19 @@
 package com.vesper.vesper_todo
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,16 +26,33 @@ object NotificationScheduler {
     private const val KEY_SOUND_ENABLED = "sound_enabled"
     private const val KEY_VIBRATION_ENABLED = "vibration_enabled"
     private const val KEY_SNOOZE_MINUTES = "snooze_minutes"
+    private const val KEY_SOUND_TYPE = "sound_type"
 
-    private const val CHANNEL_TIMELINE = "vesper_timeline"
-    private const val CHANNEL_OVERDUE = "vesper_overdue"
-    private const val CHANNEL_TASKS = "vesper_tasks"
-    private const val CHANNEL_HABITS = "vesper_habits"
-    private const val CHANNEL_FOCUS_LIVE = "vesper_focus_live"
-    private const val CHANNEL_FOCUS_ALERT = "vesper_focus_alert"
+    // Versioned v2 channel IDs so previously cached silent v1 channels are replaced cleanly
+    private const val CHANNEL_TIMELINE = "vesper_timeline_v2"
+    private const val CHANNEL_TIMELINE_SILENT = "vesper_timeline_silent_v2"
+    private const val CHANNEL_OVERDUE = "vesper_overdue_v2"
+    private const val CHANNEL_OVERDUE_SILENT = "vesper_overdue_silent_v2"
+    private const val CHANNEL_TASKS = "vesper_tasks_v2"
+    private const val CHANNEL_TASKS_SILENT = "vesper_tasks_silent_v2"
+    private const val CHANNEL_HABITS = "vesper_habits_v2"
+    private const val CHANNEL_HABITS_SILENT = "vesper_habits_silent_v2"
+    private const val CHANNEL_FOCUS_LIVE = "vesper_focus_live_v2"
+    private const val CHANNEL_FOCUS_ALERT = "vesper_focus_alert_v2"
+    private const val CHANNEL_FOCUS_ALERT_SILENT = "vesper_focus_alert_silent_v2"
+
+    private val OBSOLETE_CHANNELS = listOf(
+        "vesper_timeline",
+        "vesper_overdue",
+        "vesper_tasks",
+        "vesper_habits",
+        "vesper_focus_live",
+        "vesper_focus_alert"
+    )
 
     const val FOCUS_NOTIF_ID = 900001
     const val FOCUS_ALERT_ID = 900002
+    const val TEST_NOTIF_ID = 900003
 
     const val EXTRA_NOTIF_ID = "vesper_notif_id"
     const val EXTRA_NOTIF_TYPE = "vesper_notif_type"
@@ -42,69 +65,190 @@ object NotificationScheduler {
     const val ACTION_MARK_DONE = "mark_done"
     const val ACTION_SNOOZE = "snooze"
     const val ACTION_START_FOCUS = "start_focus"
-    const val ACTION_RESCHEDULE = "reschedule"
     const val ACTION_FOCUS_PAUSE = "focus_pause"
     const val ACTION_FOCUS_RESUME = "focus_resume"
     const val ACTION_FOCUS_END = "focus_end"
 
     var actionCallback: ((Map<String, String>) -> Unit)? = null
 
+    private fun resolveSoundUri(soundType: String): Uri? {
+        return when (soundType) {
+            "alarm" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            "ringtone" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            "silent" -> null
+            else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
+    }
+
+    fun previewSound(context: Context, soundType: String) {
+        val uri = resolveSoundUri(soundType) ?: return
+        try {
+            val ringtone = RingtoneManager.getRingtone(context, uri)
+            ringtone?.play()
+        } catch (_: Exception) {}
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val channels = listOf(
-            NotificationChannel(
-                CHANNEL_TIMELINE,
-                "Timeline Events",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Reminders for scheduled timeline blocks."
+        // Remove obsolete v1 channels that may have been cached without sound
+        OBSOLETE_CHANNELS.forEach { oldId ->
+            try {
+                manager.deleteNotificationChannel(oldId)
+            } catch (_: Exception) {}
+        }
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        fun buildAudible(id: String, name: String, desc: String) =
+            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = desc
+                setSound(defaultSound, audioAttrs)
                 enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_TASKS,
-                "Task Reminders",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Reminders before task deadlines."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_OVERDUE,
-                "Overdue Tasks",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Alerts when an incomplete task passes its deadline."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_HABITS,
-                "Habit Reminders",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Scheduled reminders for incomplete habits."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_FOCUS_LIVE,
-                "Focus Timer",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Live countdown notification for active Focus sessions."
+                enableLights(true)
+                lightColor = 0xFFD5FA65.toInt()
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+        fun buildSilent(id: String, name: String, desc: String) =
+            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = desc
                 setSound(null, null)
                 enableVibration(false)
-            },
-            NotificationChannel(
-                CHANNEL_FOCUS_ALERT,
-                "Focus Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Alerts when a Focus session or break finishes."
-                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+        val channels = listOf(
+            buildAudible(CHANNEL_TIMELINE, "Timeline Events", "Audible reminders for scheduled timeline blocks."),
+            buildSilent(CHANNEL_TIMELINE_SILENT, "Timeline Events (Silent)", "Silent reminders for scheduled timeline blocks."),
+            buildAudible(CHANNEL_TASKS, "Task Reminders", "Audible reminders before task deadlines."),
+            buildSilent(CHANNEL_TASKS_SILENT, "Task Reminders (Silent)", "Silent reminders before task deadlines."),
+            buildAudible(CHANNEL_OVERDUE, "Overdue Tasks", "Audible alerts when a task passes its deadline."),
+            buildSilent(CHANNEL_OVERDUE_SILENT, "Overdue Tasks (Silent)", "Silent alerts when a task passes its deadline."),
+            buildAudible(CHANNEL_HABITS, "Habit Reminders", "Audible reminders for scheduled habits."),
+            buildSilent(CHANNEL_HABITS_SILENT, "Habit Reminders (Silent)", "Silent reminders for scheduled habits."),
+            buildAudible(CHANNEL_FOCUS_ALERT, "Focus Alerts", "Audible alerts when a Focus session or break finishes."),
+            buildSilent(CHANNEL_FOCUS_ALERT_SILENT, "Focus Alerts (Silent)", "Silent alerts when a Focus session or break finishes."),
+            NotificationChannel(CHANNEL_FOCUS_LIVE, "Focus Timer", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Live silent countdown notification for active Focus sessions."
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
         channels.forEach { manager.createNotificationChannel(it) }
+    }
+
+    private fun resolveChannelId(type: String, soundEnabled: Boolean): String {
+        return when (type) {
+            "overdue" -> if (soundEnabled) CHANNEL_OVERDUE else CHANNEL_OVERDUE_SILENT
+            "task" -> if (soundEnabled) CHANNEL_TASKS else CHANNEL_TASKS_SILENT
+            "habit" -> if (soundEnabled) CHANNEL_HABITS else CHANNEL_HABITS_SILENT
+            "focus_alert" -> if (soundEnabled) CHANNEL_FOCUS_ALERT else CHANNEL_FOCUS_ALERT_SILENT
+            else -> if (soundEnabled) CHANNEL_TIMELINE else CHANNEL_TIMELINE_SILENT
+        }
+    }
+
+    fun getPermissionStatus(context: Context): Map<String, Boolean> {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notificationsAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            nm.areNotificationsEnabled()
+        } else {
+            true
+        }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exactAlarmsAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val ignoringBatteryOpt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
+        return mapOf(
+            "notificationsAllowed" to notificationsAllowed,
+            "exactAlarmsAllowed" to exactAlarmsAllowed,
+            "ignoringBatteryOptimizations" to ignoringBatteryOpt
+        )
+    }
+
+    fun openNotificationSettings(context: Context) {
+        val intent = Intent().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                action = Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                action = Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                data = Uri.parse("package:${context.packageName}")
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } else {
+            openNotificationSettings(context)
+        }
+    }
+
+    fun openBatterySettings(context: Context) {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun sendTestNotification(
+        context: Context,
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean,
+        soundType: String
+    ) {
+        ensureChannels(context)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            TEST_NOTIF_ID,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val channelId = resolveChannelId("timeline", soundEnabled)
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Vesper Test Notification")
+            .setContentText("Your reminders and notification tones are working.")
+            .setColor(0xFFD5FA65.toInt())
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+
+        applyAlertStyle(builder, soundEnabled, vibrationEnabled, soundType)
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(TEST_NOTIF_ID, builder.build())
     }
 
     fun syncNotifications(
@@ -113,7 +257,8 @@ object NotificationScheduler {
         validOverdueKeys: List<String>,
         soundEnabled: Boolean = true,
         vibrationEnabled: Boolean = true,
-        snoozeMinutes: Int = 10
+        snoozeMinutes: Int = 10,
+        soundType: String = "default"
     ) {
         ensureChannels(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -125,12 +270,15 @@ object NotificationScheduler {
         val oldArray = JSONArray(oldJson)
         val newIds = items.mapNotNull { (it["id"] as? Number)?.toInt() }.toSet()
 
+        // Only cancel alarms that are no longer present in the new schedule
+        val oldById = mutableMapOf<Int, JSONObject>()
         for (i in 0 until oldArray.length()) {
             val obj = oldArray.optJSONObject(i) ?: continue
             val oldId = obj.optInt("id", -1)
             if (oldId != -1) {
-                cancelAlarm(context, alarmManager, oldId)
+                oldById[oldId] = obj
                 if (!newIds.contains(oldId)) {
+                    cancelAlarm(context, alarmManager, oldId)
                     notificationManager.cancel(oldId)
                 }
             }
@@ -156,7 +304,7 @@ object NotificationScheduler {
             if (type == "overdue" && overdueKey.isNotEmpty() && prunedDelivered.contains(overdueKey)) {
                 continue
             }
-            if (type != "overdue" && triggerAtMillis <= now - 60_000L) {
+            if (type != "overdue" && triggerAtMillis <= now - 120_000L) {
                 continue
             }
 
@@ -170,6 +318,17 @@ object NotificationScheduler {
                 put("overdueKey", overdueKey)
             }
             toPersist.put(obj)
+
+            // Skip re-registering identical unchanged alarms to save battery
+            val prev = oldById[id]
+            if (prev != null &&
+                prev.optLong("triggerAtMillis", -1L) == triggerAtMillis &&
+                prev.optString("title", "") == title &&
+                prev.optString("body", "") == body &&
+                prev.optString("type", "") == type
+            ) {
+                continue
+            }
 
             val effectiveTrigger = if (triggerAtMillis <= now) now + 750L else triggerAtMillis
             scheduleAlarm(
@@ -191,6 +350,7 @@ object NotificationScheduler {
             .putBoolean(KEY_SOUND_ENABLED, soundEnabled)
             .putBoolean(KEY_VIBRATION_ENABLED, vibrationEnabled)
             .putInt(KEY_SNOOZE_MINUTES, snoozeMinutes.coerceIn(1, 120))
+            .putString(KEY_SOUND_TYPE, soundType)
             .apply()
     }
 
@@ -242,7 +402,7 @@ object NotificationScheduler {
             if (type == "overdue" && overdueKey.isNotEmpty() && delivered.contains(overdueKey)) {
                 continue
             }
-            if (type != "overdue" && triggerAtMillis <= now - 60_000L) {
+            if (type != "overdue" && triggerAtMillis <= now - 120_000L) {
                 continue
             }
 
@@ -295,16 +455,35 @@ object NotificationScheduler {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
             .addAction(
                 0,
                 toggleLabel,
-                actionPendingIntent(context, FOCUS_NOTIF_ID + 10, "focus", "active", toggleAction, title, "")
+                actionPendingIntent(
+                    context,
+                    notifId = FOCUS_NOTIF_ID,
+                    requestCode = FOCUS_NOTIF_ID + 10,
+                    type = "focus",
+                    itemId = "active",
+                    action = toggleAction,
+                    title = title,
+                    body = ""
+                )
             )
             .addAction(
                 0,
                 "End",
-                actionPendingIntent(context, FOCUS_NOTIF_ID + 11, "focus", "active", ACTION_FOCUS_END, title, "")
+                actionPendingIntent(
+                    context,
+                    notifId = FOCUS_NOTIF_ID,
+                    requestCode = FOCUS_NOTIF_ID + 11,
+                    type = "focus",
+                    itemId = "active",
+                    action = ACTION_FOCUS_END,
+                    title = title,
+                    body = ""
+                )
             )
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -321,7 +500,8 @@ object NotificationScheduler {
         title: String,
         body: String,
         soundEnabled: Boolean,
-        vibrationEnabled: Boolean
+        vibrationEnabled: Boolean,
+        soundType: String = "default"
     ) {
         ensureChannels(context)
         val tapIntent = Intent(context, MainActivity::class.java).apply {
@@ -335,32 +515,40 @@ object NotificationScheduler {
             tapIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = NotificationCompat.Builder(context, CHANNEL_FOCUS_ALERT)
+        val channelId = resolveChannelId("focus_alert", soundEnabled)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setColor(0xFFD5FA65.toInt())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
-        applySoundVibration(builder, soundEnabled, vibrationEnabled)
+        applyAlertStyle(builder, soundEnabled, vibrationEnabled, soundType)
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(FOCUS_ALERT_ID, builder.build())
     }
 
-    private fun applySoundVibration(
+    private fun applyAlertStyle(
         builder: NotificationCompat.Builder,
         soundEnabled: Boolean,
-        vibrationEnabled: Boolean
+        vibrationEnabled: Boolean,
+        soundType: String
     ) {
-        var defaults = 0
-        if (soundEnabled) defaults = defaults or NotificationCompat.DEFAULT_SOUND
-        if (vibrationEnabled) defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
-        if (defaults == 0) {
-            builder.setSilent(true)
+        if (!soundEnabled || soundType == "silent") {
+            builder.setSound(null)
         } else {
-            builder.setDefaults(defaults)
+            val uri = resolveSoundUri(soundType)
+            if (uri != null) {
+                builder.setSound(uri)
+            }
+        }
+        if (vibrationEnabled) {
+            builder.setVibrate(longArrayOf(0, 220, 140, 220))
+        } else {
+            builder.setVibrate(null)
         }
     }
 
@@ -405,15 +593,10 @@ object NotificationScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val channelId = when (type) {
-            "overdue" -> CHANNEL_OVERDUE
-            "task" -> CHANNEL_TASKS
-            "habit" -> CHANNEL_HABITS
-            else -> CHANNEL_TIMELINE
-        }
-
         val soundEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, true)
         val vibrationEnabled = prefs.getBoolean(KEY_VIBRATION_ENABLED, true)
+        val soundType = prefs.getString(KEY_SOUND_TYPE, "default") ?: "default"
+        val channelId = resolveChannelId(type, soundEnabled)
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -423,27 +606,28 @@ object NotificationScheduler {
             .setColor(0xFFD5FA65.toInt())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
 
-        applySoundVibration(builder, soundEnabled, vibrationEnabled)
+        applyAlertStyle(builder, soundEnabled, vibrationEnabled, soundType)
 
-        // Contextual actions
+        // Pass the REAL notification id (not requestCode) so cancelling works reliably!
         builder.addAction(
             0,
             "Mark Done",
-            actionPendingIntent(context, id + 1, type, itemId, ACTION_MARK_DONE, title, body)
+            actionPendingIntent(context, id, id + 1, type, itemId, ACTION_MARK_DONE, title, body)
         )
         builder.addAction(
             0,
             "Snooze",
-            actionPendingIntent(context, id + 2, type, itemId, ACTION_SNOOZE, title, body)
+            actionPendingIntent(context, id, id + 2, type, itemId, ACTION_SNOOZE, title, body)
         )
         if (type == "timeline" || type == "task" || type == "overdue") {
             builder.addAction(
                 0,
                 "Start Focus",
-                actionPendingIntent(context, id + 3, type, itemId, ACTION_START_FOCUS, title, body, openApp = true)
+                actionPendingIntent(context, id, id + 3, type, itemId, ACTION_START_FOCUS, title, body, openApp = true)
             )
         }
 
@@ -527,6 +711,7 @@ object NotificationScheduler {
 
     private fun actionPendingIntent(
         context: Context,
+        notifId: Int,
         requestCode: Int,
         type: String,
         itemId: String,
@@ -538,6 +723,7 @@ object NotificationScheduler {
         return if (openApp) {
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIF_ID, notifId)
                 putExtra(EXTRA_NOTIF_TYPE, type)
                 putExtra(EXTRA_ITEM_ID, itemId)
                 putExtra(EXTRA_ACTION, action)
@@ -552,7 +738,7 @@ object NotificationScheduler {
             )
         } else {
             val intent = Intent(context, NotificationActionReceiver::class.java).apply {
-                putExtra(EXTRA_NOTIF_ID, requestCode)
+                putExtra(EXTRA_NOTIF_ID, notifId)
                 putExtra(EXTRA_NOTIF_TYPE, type)
                 putExtra(EXTRA_ITEM_ID, itemId)
                 putExtra(EXTRA_ACTION, action)

@@ -274,23 +274,11 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
 
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: child,
-              ),
-              child: isTimeline
-                  ? TimelineView(
-                      key: const ValueKey('today_timeline_view'),
-                      store: store,
-                      selectedDate: _activeTimelineDate,
-                      onSelectedDateChanged: _setTimelineDate,
-                      onStartFocus: _handleStartFocusBlock,
-                    )
-                  : CustomScrollView(
+            child: IndexedStack(
+              index: isTimeline ? 1 : 0,
+              children: [
+                RepaintBoundary(
+                  child: CustomScrollView(
                       key: const ValueKey('today_tasks_view'),
                       physics: const BouncingScrollPhysics(
                         parent: AlwaysScrollableScrollPhysics(),
@@ -622,6 +610,17 @@ class _TodayScreenState extends State<TodayScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 112)),
                       ],
                     ),
+                ),
+                RepaintBoundary(
+                  child: TimelineView(
+                    key: const ValueKey('today_timeline_view'),
+                    store: store,
+                    selectedDate: _activeTimelineDate,
+                    onSelectedDateChanged: _setTimelineDate,
+                    onStartFocus: _handleStartFocusBlock,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

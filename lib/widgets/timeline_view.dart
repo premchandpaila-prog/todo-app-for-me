@@ -35,6 +35,9 @@ class _TimelineViewState extends State<TimelineView> {
   static const double _timelineBottomPad = 136.0;
   static const int _weekPageCenter = 520;
 
+  static final DateFormat _monthFormat = DateFormat('MMMM yyyy');
+  static final DateFormat _time24Format = DateFormat('HH:mm');
+
   final ScrollController _scrollCtrl = ScrollController();
   late final PageController _weekPageCtrl;
   late final ValueNotifier<DateTime> _nowNotifier;
@@ -457,17 +460,20 @@ class _TimelineViewState extends State<TimelineView> {
     final store = widget.store;
     final date = widget.selectedDate;
     final blocks = store.timeBlocksForDate(date);
-    final completedCount = store.completedTimeBlockCountForDate(date);
-    final progress = store.timeBlockProgressForDate(date);
-    final plannedMins = store.plannedMinutesForDate(date);
-    final overlappingIds = store.overlappingBlockIdsForDate(date);
+    final completedCount = blocks.where((b) => b.isCompletedOn(date)).length;
+    final progress = blocks.isEmpty
+        ? 0.0
+        : (completedCount / blocks.length).clamp(0.0, 1.0);
+    final plannedMins = VesperStore.plannedMinutesFromBlocks(blocks);
+    final overlappingIds = VesperStore.overlappingBlockIdsFromBlocks(blocks);
     final placedBlocks = _computeLayout(blocks);
-    final freeGaps = store.freeTimeGapsForDate(date, minGapMinutes: 20);
+    final freeGaps =
+        VesperStore.freeTimeGapsFromBlocks(blocks, minGapMinutes: 20);
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
 
     final isToday = _isViewingToday;
     final gridHeight = _hourHeight * 24 + _timelineTopPad + _timelineBottomPad;
-    final monthTitle = DateFormat('MMMM yyyy').format(date);
+    final monthTitle = _monthFormat.format(date);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -577,8 +583,7 @@ class _TimelineViewState extends State<TimelineView> {
                         final day = monday.add(Duration(days: i));
                         final selected = _isSameDay(day, date);
                         final dayIsToday = _isSameDay(day, _now);
-                        final hasBlocks =
-                            store.timeBlocksForDate(day).isNotEmpty;
+                        final hasBlocks = store.hasTimeBlocksOnDate(day);
                         return Expanded(
                           child: _WeekDayChip(
                             date: day,
@@ -646,14 +651,16 @@ class _TimelineViewState extends State<TimelineView> {
                               behavior: HitTestBehavior.translucent,
                               onTapUp: (details) =>
                                   _onTapEmptySlot(details.localPosition.dy),
-                              child: ValueListenableBuilder<DateTime>(
-                                valueListenable: _nowNotifier,
-                                builder: (_, now, _) => CustomPaint(
-                                  painter: _TimelineGridPainter(
-                                    hourHeight: _hourHeight,
-                                    gutterWidth: _gutterWidth,
-                                    topPadding: _timelineTopPad,
-                                    highlightHour: isToday ? now.hour : -1,
+                              child: RepaintBoundary(
+                                child: ValueListenableBuilder<DateTime>(
+                                  valueListenable: _nowNotifier,
+                                  builder: (_, now, _) => CustomPaint(
+                                    painter: _TimelineGridPainter(
+                                      hourHeight: _hourHeight,
+                                      gutterWidth: _gutterWidth,
+                                      topPadding: _timelineTopPad,
+                                      highlightHour: isToday ? now.hour : -1,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -728,7 +735,7 @@ class _TimelineViewState extends State<TimelineView> {
                                                 BorderRadius.circular(5),
                                           ),
                                           child: Text(
-                                            DateFormat('HH:mm').format(now),
+                                            _time24Format.format(now),
                                             style: VesperText.mono(
                                               size: 9,
                                               weight: FontWeight.w700,

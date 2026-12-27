@@ -2,26 +2,77 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
+import '../services/notification_service.dart';
 import '../theme/vesper_theme.dart';
 
 Future<void> showNotificationSettingsSheet({
   required BuildContext context,
   required VesperStore store,
+  NotificationService? notificationService,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => _NotificationSettingsSheet(store: store),
+    builder: (ctx) => _NotificationSettingsSheet(
+      store: store,
+      notificationService: notificationService ?? NotificationService(),
+    ),
   );
 }
 
-class _NotificationSettingsSheet extends StatelessWidget {
-  const _NotificationSettingsSheet({required this.store});
+class _NotificationSettingsSheet extends StatefulWidget {
+  const _NotificationSettingsSheet({
+    required this.store,
+    required this.notificationService,
+  });
 
   final VesperStore store;
+  final NotificationService notificationService;
 
+  @override
+  State<_NotificationSettingsSheet> createState() =>
+      _NotificationSettingsSheetState();
+}
+
+class _NotificationSettingsSheetState extends State<_NotificationSettingsSheet>
+    with WidgetsBindingObserver {
   static const List<int> _snoozeOptions = <int>[5, 10, 15, 30];
+  static const List<MapEntry<String, String>> _soundOptions = [
+    MapEntry('default', 'Default'),
+    MapEntry('alarm', 'Alarm'),
+    MapEntry('ringtone', 'Ringtone'),
+    MapEntry('silent', 'Silent'),
+  ];
+
+  NotificationPermissionStatus? _permStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+    }
+  }
+
+  Future<void> _refreshPermissions() async {
+    final status = await widget.notificationService.getPermissionStatus();
+    if (mounted) {
+      setState(() => _permStatus = status);
+    }
+  }
 
   Future<void> _pickQuietTime(
     BuildContext context, {
@@ -36,7 +87,7 @@ class _NotificationSettingsSheet extends StatelessWidget {
     if (picked == null) return;
     HapticFeedback.selectionClick();
     final total = picked.hour * 60 + picked.minute;
-    await store.updateNotificationSettings(
+    await widget.store.updateNotificationSettings(
       isStart
           ? current.copyWith(quietStartMinutes: total)
           : current.copyWith(quietEndMinutes: total),
@@ -45,6 +96,10 @@ class _NotificationSettingsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final store = widget.store;
+    final service = widget.notificationService;
+    final perms = _permStatus;
+
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
@@ -52,9 +107,9 @@ class _NotificationSettingsSheet extends StatelessWidget {
         final enabled = s.masterEnabled;
 
         return Container(
-          margin: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 40),
+          margin: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 36),
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.85,
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
           ),
           decoration: const BoxDecoration(
             color: VesperColors.surfaceBase,
@@ -95,7 +150,51 @@ class _NotificationSettingsSheet extends StatelessWidget {
                   'Reminders & Alerts',
                   style: VesperText.serif(size: 28, height: 1.08),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
+
+                // Permission & delivery health guidance
+                if (perms != null && !perms.allHealthy) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: VesperColors.terracottaSoft,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: VesperColors.terracotta.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ACTION NEEDED FOR RELIABLE ALERTS',
+                          style: VesperText.label(
+                            size: 9.5,
+                            letterSpacing: 1.0,
+                            color: VesperColors.terracotta,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (!perms.notificationsAllowed)
+                          _PermissionRow(
+                            label: 'Notifications permission',
+                            onFix: () => service.openNotificationSettings(),
+                          ),
+                        if (!perms.exactAlarmsAllowed)
+                          _PermissionRow(
+                            label: 'Exact alarms & reminders',
+                            onFix: () => service.openExactAlarmSettings(),
+                          ),
+                        if (!perms.ignoringBatteryOptimizations)
+                          _PermissionRow(
+                            label: 'Unrestricted battery usage',
+                            onFix: () => service.openBatterySettings(),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
 
                 // Master toggle
                 _ToggleRow(
@@ -173,6 +272,7 @@ class _NotificationSettingsSheet extends StatelessWidget {
                 Opacity(
                   opacity: enabled ? 1.0 : 0.45,
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _ToggleRow(
                         icon: Icons.volume_up_outlined,
@@ -194,11 +294,103 @@ class _NotificationSettingsSheet extends StatelessWidget {
                                 )
                             : null,
                       ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Text(
+                            'SOUND TONE',
+                            style: VesperText.label(size: 10),
+                          ),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: enabled && s.soundEnabled
+                                ? () => service.previewSound(s.soundType)
+                                : null,
+                            style: TextButton.styleFrom(
+                              foregroundColor: VesperColors.amberLight,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 15),
+                            label: Text(
+                              'Preview',
+                              style: VesperText.sans(
+                                size: 12,
+                                weight: FontWeight.w600,
+                                color: VesperColors.amberLight,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: _soundOptions.map((entry) {
+                          final selected = s.soundType == entry.key;
+                          return Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                right: entry.key == _soundOptions.last.key
+                                    ? 0
+                                    : 6,
+                              ),
+                              child: GestureDetector(
+                                onTap: enabled
+                                    ? () {
+                                        HapticFeedback.selectionClick();
+                                        store.updateNotificationSettings(
+                                          s.copyWith(
+                                            soundType: entry.key,
+                                            soundEnabled:
+                                                entry.key != 'silent',
+                                          ),
+                                        );
+                                      }
+                                    : null,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? VesperColors.amberSoftStrong
+                                        : VesperColors.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: selected
+                                          ? VesperColors.amber
+                                              .withValues(alpha: 0.5)
+                                          : VesperColors.hairline,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    entry.value,
+                                    style: VesperText.sans(
+                                      size: 11.5,
+                                      weight: selected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: selected
+                                          ? VesperColors.amberLight
+                                          : VesperColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
                     ],
                   ),
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Text('DEFAULT SNOOZE', style: VesperText.label(size: 10.5)),
                 const SizedBox(height: 8),
                 Row(
@@ -293,11 +485,106 @@ class _NotificationSettingsSheet extends StatelessWidget {
                     ],
                   ),
                 ],
+
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: enabled
+                        ? () async {
+                            HapticFeedback.mediumImpact();
+                            await service.sendTestNotification(s);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).clearSnackBars();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                duration: Duration(milliseconds: 2200),
+                                content: Text('Test notification sent.'),
+                              ),
+                            );
+                          }
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: VesperColors.amberLight,
+                      side: BorderSide(
+                        color: VesperColors.amber.withValues(alpha: 0.45),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.notifications_none_rounded, size: 17),
+                    label: Text(
+                      'Send Test Notification',
+                      style: VesperText.sans(
+                        size: 13.5,
+                        weight: FontWeight.w600,
+                        color: enabled
+                            ? VesperColors.amberLight
+                            : VesperColors.textDisabled,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _PermissionRow extends StatelessWidget {
+  const _PermissionRow({
+    required this.label,
+    required this.onFix,
+  });
+
+  final String label;
+  final VoidCallback onFix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 14,
+            color: VesperColors.terracotta,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: VesperText.sans(
+                size: 12.5,
+                color: VesperColors.textPrimary,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onFix,
+            style: TextButton.styleFrom(
+              foregroundColor: VesperColors.amberLight,
+              minimumSize: Size.zero,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              'Fix',
+              style: VesperText.sans(
+                size: 12,
+                weight: FontWeight.w700,
+                color: VesperColors.amberLight,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

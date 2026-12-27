@@ -5,6 +5,7 @@ import '../models/todo_models.dart';
 import '../theme/vesper_theme.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
+import '../services/notification_service.dart';
 import '../services/update_service.dart';
 import '../widgets/about_update_sheet.dart';
 import '../widgets/notification_settings_sheet.dart';
@@ -15,11 +16,13 @@ class ListsScreen extends StatelessWidget {
     required this.store,
     required this.onStartFocus,
     this.updateService,
+    this.notificationService,
   });
 
   final VesperStore store;
   final ValueChanged<TodoTask> onStartFocus;
   final UpdateService? updateService;
+  final NotificationService? notificationService;
 
   void _openSmartView(
     BuildContext context, {
@@ -104,6 +107,7 @@ class ListsScreen extends StatelessWidget {
                       showNotificationSettingsSheet(
                         context: context,
                         store: store,
+                        notificationService: notificationService,
                       );
                     },
                     icon: const Icon(

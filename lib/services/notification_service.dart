@@ -5,6 +5,23 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../models/todo_models.dart';
 
+class NotificationPermissionStatus {
+  const NotificationPermissionStatus({
+    required this.notificationsAllowed,
+    required this.exactAlarmsAllowed,
+    required this.ignoringBatteryOptimizations,
+  });
+
+  final bool notificationsAllowed;
+  final bool exactAlarmsAllowed;
+  final bool ignoringBatteryOptimizations;
+
+  bool get allHealthy =>
+      notificationsAllowed &&
+      exactAlarmsAllowed &&
+      ignoringBatteryOptimizations;
+}
+
 class NotificationTapPayload {
   const NotificationTapPayload({
     required this.type,
@@ -292,7 +309,83 @@ class NotificationService {
         'soundEnabled': settings.soundEnabled,
         'vibrationEnabled': settings.vibrationEnabled,
         'snoozeMinutes': settings.snoozeMinutes,
+        'soundType': settings.soundType,
       });
+    } catch (_) {}
+  }
+
+  Future<void> previewSound(String soundType) async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('previewSound', {
+        'soundType': soundType,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> sendTestNotification(NotificationSettings settings) async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('sendTestNotification', {
+        'soundEnabled': settings.soundEnabled,
+        'vibrationEnabled': settings.vibrationEnabled,
+        'soundType': settings.soundType,
+      });
+    } catch (_) {}
+  }
+
+  Future<NotificationPermissionStatus> getPermissionStatus() async {
+    if (!_isAndroid) {
+      return const NotificationPermissionStatus(
+        notificationsAllowed: true,
+        exactAlarmsAllowed: true,
+        ignoringBatteryOptimizations: true,
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getPermissionStatus',
+      );
+      if (raw == null) {
+        return const NotificationPermissionStatus(
+          notificationsAllowed: false,
+          exactAlarmsAllowed: false,
+          ignoringBatteryOptimizations: false,
+        );
+      }
+      return NotificationPermissionStatus(
+        notificationsAllowed: raw['notificationsAllowed'] == true,
+        exactAlarmsAllowed: raw['exactAlarmsAllowed'] == true,
+        ignoringBatteryOptimizations:
+            raw['ignoringBatteryOptimizations'] == true,
+      );
+    } catch (_) {
+      return const NotificationPermissionStatus(
+        notificationsAllowed: false,
+        exactAlarmsAllowed: false,
+        ignoringBatteryOptimizations: false,
+      );
+    }
+  }
+
+  Future<void> openNotificationSettings() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openExactAlarmSettings() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('openExactAlarmSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openBatterySettings() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('openBatterySettings');
     } catch (_) {}
   }
 
@@ -341,6 +434,7 @@ class NotificationService {
         'body': body,
         'soundEnabled': settings.soundEnabled,
         'vibrationEnabled': settings.vibrationEnabled,
+        'soundType': settings.soundType,
       });
     } catch (_) {}
   }

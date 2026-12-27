@@ -128,14 +128,48 @@ class MainActivity : FlutterActivity() {
                         val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
                         val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
                         val snoozeMinutes = call.argument<Int>("snoozeMinutes") ?: 10
+                        val soundType = call.argument<String>("soundType") ?: "default"
                         NotificationScheduler.syncNotifications(
                             this,
                             items,
                             validOverdueKeys,
                             soundEnabled,
                             vibrationEnabled,
-                            snoozeMinutes
+                            snoozeMinutes,
+                            soundType
                         )
+                        result.success(true)
+                    }
+                    "previewSound" -> {
+                        val soundType = call.argument<String>("soundType") ?: "default"
+                        NotificationScheduler.previewSound(this, soundType)
+                        result.success(true)
+                    }
+                    "sendTestNotification" -> {
+                        val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                        val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        val soundType = call.argument<String>("soundType") ?: "default"
+                        NotificationScheduler.sendTestNotification(
+                            this,
+                            soundEnabled,
+                            vibrationEnabled,
+                            soundType
+                        )
+                        result.success(true)
+                    }
+                    "getPermissionStatus" -> {
+                        result.success(NotificationScheduler.getPermissionStatus(this))
+                    }
+                    "openNotificationSettings" -> {
+                        NotificationScheduler.openNotificationSettings(this)
+                        result.success(true)
+                    }
+                    "openExactAlarmSettings" -> {
+                        NotificationScheduler.openExactAlarmSettings(this)
+                        result.success(true)
+                    }
+                    "openBatterySettings" -> {
+                        NotificationScheduler.openBatterySettings(this)
                         result.success(true)
                     }
                     "updateFocusNotification" -> {
@@ -159,12 +193,14 @@ class MainActivity : FlutterActivity() {
                         val body = call.argument<String>("body") ?: ""
                         val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
                         val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        val soundType = call.argument<String>("soundType") ?: "default"
                         NotificationScheduler.showFocusAlert(
                             this,
                             title,
                             body,
                             soundEnabled,
-                            vibrationEnabled
+                            vibrationEnabled,
+                            soundType
                         )
                         result.success(true)
                     }

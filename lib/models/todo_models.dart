@@ -1028,6 +1028,7 @@ class NotificationSettings {
     this.habitRemindersEnabled = true,
     this.focusAlertsEnabled = true,
     this.soundEnabled = true,
+    this.soundType = 'default',
     this.vibrationEnabled = true,
     this.snoozeMinutes = 10,
     this.quietHoursEnabled = false,
@@ -1041,6 +1042,7 @@ class NotificationSettings {
   final bool habitRemindersEnabled;
   final bool focusAlertsEnabled;
   final bool soundEnabled;
+  final String soundType;
   final bool vibrationEnabled;
   final int snoozeMinutes;
   final bool quietHoursEnabled;
@@ -1073,6 +1075,7 @@ class NotificationSettings {
     bool? habitRemindersEnabled,
     bool? focusAlertsEnabled,
     bool? soundEnabled,
+    String? soundType,
     bool? vibrationEnabled,
     int? snoozeMinutes,
     bool? quietHoursEnabled,
@@ -1088,6 +1091,7 @@ class NotificationSettings {
           habitRemindersEnabled ?? this.habitRemindersEnabled,
       focusAlertsEnabled: focusAlertsEnabled ?? this.focusAlertsEnabled,
       soundEnabled: soundEnabled ?? this.soundEnabled,
+      soundType: soundType ?? this.soundType,
       vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
       snoozeMinutes: (snoozeMinutes ?? this.snoozeMinutes).clamp(1, 120),
       quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
@@ -1103,6 +1107,7 @@ class NotificationSettings {
         'habitRemindersEnabled': habitRemindersEnabled,
         'focusAlertsEnabled': focusAlertsEnabled,
         'soundEnabled': soundEnabled,
+        'soundType': soundType,
         'vibrationEnabled': vibrationEnabled,
         'snoozeMinutes': snoozeMinutes,
         'quietHoursEnabled': quietHoursEnabled,
@@ -1119,6 +1124,7 @@ class NotificationSettings {
         habitRemindersEnabled: json['habitRemindersEnabled'] as bool? ?? true,
         focusAlertsEnabled: json['focusAlertsEnabled'] as bool? ?? true,
         soundEnabled: json['soundEnabled'] as bool? ?? true,
+        soundType: json['soundType'] as String? ?? 'default',
         vibrationEnabled: json['vibrationEnabled'] as bool? ?? true,
         snoozeMinutes: ((json['snoozeMinutes'] as num?)?.toInt() ?? 10).clamp(1, 120),
         quietHoursEnabled: json['quietHoursEnabled'] as bool? ?? false,

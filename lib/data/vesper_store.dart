@@ -26,6 +26,7 @@ class VesperStore extends ChangeNotifier {
   NotificationSettings _notificationSettings = const NotificationSettings();
   bool _initialized = false;
   bool _isSyncing = false;
+  int _scheduleRevision = 0;
 
   // Focus Timer preferences
   int pomodoroMinutes = 25;
@@ -40,6 +41,7 @@ class VesperStore extends ChangeNotifier {
   String? get activeFocusBlockId => _activeFocusBlockId;
 
   bool get initialized => _initialized;
+  int get scheduleRevision => _scheduleRevision;
   List<TodoTask> get tasks => List.unmodifiable(_tasks);
   List<TaskCategory> get categories => List.unmodifiable(_categories);
   List<FocusSessionRecord> get focusSessions =>
@@ -126,6 +128,7 @@ class VesperStore extends ChangeNotifier {
   }
 
   Future<void> _persistTasks() async {
+    _scheduleRevision += 1;
     await _prefs?.setString(
       _tasksKey,
       jsonEncode(_tasks.map((t) => t.toJson()).toList()),
@@ -159,6 +162,7 @@ class VesperStore extends ChangeNotifier {
   }
 
   Future<void> _persistTimeBlocks() async {
+    _scheduleRevision += 1;
     await _prefs?.setString(
       _timeBlocksKey,
       jsonEncode(_timeBlocks.map((b) => b.toJson()).toList()),
@@ -166,6 +170,7 @@ class VesperStore extends ChangeNotifier {
   }
 
   Future<void> _persistHabits() async {
+    _scheduleRevision += 1;
     await _prefs?.setString(
       _habitsKey,
       jsonEncode(_habits.map((h) => h.toJson()).toList()),
@@ -632,6 +637,13 @@ class VesperStore extends ChangeNotifier {
     return null;
   }
 
+  bool hasTimeBlocksOnDate(DateTime date) {
+    for (final b in _timeBlocks) {
+      if (b.occursOn(date)) return true;
+    }
+    return false;
+  }
+
   List<TimeBlock> timeBlocksForDate(DateTime date) {
     final matching = _timeBlocks.where((b) => b.occursOn(date)).toList();
     matching.sort((a, b) {
@@ -642,12 +654,8 @@ class VesperStore extends ChangeNotifier {
     return matching;
   }
 
-  /// Calculates merged planned minutes for [date] so overlapping blocks
-  /// are never double-counted.
-  int plannedMinutesForDate(DateTime date) {
-    final blocks = timeBlocksForDate(date);
+  static int plannedMinutesFromBlocks(List<TimeBlock> blocks) {
     if (blocks.isEmpty) return 0;
-
     final intervals = blocks
         .map((b) => <int>[b.startMinutes, b.endMinutes])
         .toList()
@@ -672,6 +680,11 @@ class VesperStore extends ChangeNotifier {
     return total.clamp(0, 1440);
   }
 
+  /// Calculates merged planned minutes for [date] so overlapping blocks
+  /// are never double-counted.
+  int plannedMinutesForDate(DateTime date) =>
+      plannedMinutesFromBlocks(timeBlocksForDate(date));
+
   int freeMinutesForDate(DateTime date) {
     return (1440 - plannedMinutesForDate(date)).clamp(0, 1440);
   }
@@ -687,16 +700,12 @@ class VesperStore extends ChangeNotifier {
     return (done / blocks.length).clamp(0.0, 1.0);
   }
 
-  /// Identifies meaningful free-time gaps between scheduled blocks for [date].
-  /// Merges overlapping intervals so gaps are never falsely reported inside
-  /// simultaneous events. Returns an empty list on days with zero blocks.
-  List<FreeTimeGap> freeTimeGapsForDate(
-    DateTime date, {
+  static List<FreeTimeGap> freeTimeGapsFromBlocks(
+    List<TimeBlock> blocks, {
     int minGapMinutes = 20,
     int windowStartMinutes = 360,
     int windowEndMinutes = 1380,
   }) {
-    final blocks = timeBlocksForDate(date);
     if (blocks.isEmpty) return const [];
 
     final intervals = blocks
@@ -726,8 +735,23 @@ class VesperStore extends ChangeNotifier {
     return gaps;
   }
 
-  Set<String> overlappingBlockIdsForDate(DateTime date) {
-    final blocks = timeBlocksForDate(date);
+  /// Identifies meaningful free-time gaps between scheduled blocks for [date].
+  /// Merges overlapping intervals so gaps are never falsely reported inside
+  /// simultaneous events. Returns an empty list on days with zero blocks.
+  List<FreeTimeGap> freeTimeGapsForDate(
+    DateTime date, {
+    int minGapMinutes = 20,
+    int windowStartMinutes = 360,
+    int windowEndMinutes = 1380,
+  }) =>
+      freeTimeGapsFromBlocks(
+        timeBlocksForDate(date),
+        minGapMinutes: minGapMinutes,
+        windowStartMinutes: windowStartMinutes,
+        windowEndMinutes: windowEndMinutes,
+      );
+
+  static Set<String> overlappingBlockIdsFromBlocks(List<TimeBlock> blocks) {
     final ids = <String>{};
     for (var i = 0; i < blocks.length; i++) {
       for (var j = i + 1; j < blocks.length; j++) {
@@ -739,6 +763,9 @@ class VesperStore extends ChangeNotifier {
     }
     return ids;
   }
+
+  Set<String> overlappingBlockIdsForDate(DateTime date) =>
+      overlappingBlockIdsFromBlocks(timeBlocksForDate(date));
 
   List<TimeBlock> findOverlapsForCandidate({
     required DateTime date,
@@ -913,6 +940,7 @@ class VesperStore extends ChangeNotifier {
 
   Future<void> updateNotificationSettings(NotificationSettings next) async {
     _notificationSettings = next;
+    _scheduleRevision += 1;
     notifyListeners();
     await _prefs?.setString(_notifSettingsKey, jsonEncode(next.toJson()));
   }

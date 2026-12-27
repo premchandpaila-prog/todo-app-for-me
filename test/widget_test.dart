@@ -714,4 +714,91 @@ void main() {
     final deferred = quiet.nextAllowedTime(DateTime(2026, 12, 27, 9, 50));
     expect(deferred, DateTime(2026, 12, 27, 12, 0));
   });
+
+  test('scheduleRevision skips UI-only focus changes and 1/5/10m reminders reschedule & cancel cleanly',
+      () async {
+    final store = VesperStore();
+    await store.init();
+    final initialRev = store.scheduleRevision;
+
+    store.setActiveFocusTask('nonexistent');
+    store.setActiveFocusBlock('nonexistent');
+    expect(store.scheduleRevision, initialRev);
+
+    final now = DateTime(2026, 12, 27, 9, 0);
+    final today = DateTime(2026, 12, 27);
+    final block = await store.addTimeBlock(
+      title: 'Standup',
+      date: today,
+      startMinutes: 9 * 60 + 15, // 09:15
+      durationMinutes: 15,
+      reminderMinutesBefore: 1,
+    );
+    expect(store.scheduleRevision, greaterThan(initialRev));
+
+    for (final lead in [1, 5, 10]) {
+      final edited = block.copyWith(reminderMinutesBefore: lead);
+      final plan = NotificationService.buildSchedulePlan(
+        tasks: const [],
+        timeBlocks: [edited],
+        nowOverride: now,
+      );
+      final spec = plan.items.singleWhere((e) => e.itemId == block.id);
+      expect(
+        spec.triggerAtMillis,
+        DateTime(2026, 12, 27, 9, 15 - lead).millisecondsSinceEpoch,
+      );
+    }
+
+    // Completed block cancels reminder
+    await store.toggleTimeBlockCompleted(block.id, today);
+    final afterDone = NotificationService.buildSchedulePlan(
+      tasks: const [],
+      timeBlocks: store.timeBlocks,
+      nowOverride: now,
+    );
+    expect(afterDone.items.any((e) => e.itemId == block.id), isFalse);
+
+    // Deleted block cancels reminder
+    await store.deleteTimeBlock(block.id);
+    final afterDelete = NotificationService.buildSchedulePlan(
+      tasks: const [],
+      timeBlocks: store.timeBlocks,
+      nowOverride: now,
+    );
+    expect(afterDelete.items.any((e) => e.itemId == block.id), isFalse);
+  });
+
+  testWidgets('Repeated Tasks/Timeline switching remains responsive with many items',
+      (WidgetTester tester) async {
+    final store = VesperStore();
+    await store.init();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    for (var i = 0; i < 40; i++) {
+      await store.addTask(
+        title: 'Task $i',
+        dueDate: today,
+      );
+      await store.addTimeBlock(
+        title: 'Block $i',
+        date: today,
+        startMinutes: (i * 25) % 1380,
+        durationMinutes: 20,
+      );
+    }
+
+    await tester.pumpWidget(VesperApp(store: store));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    for (var cycle = 0; cycle < 5; cycle++) {
+      await tester.tap(find.text('Timeline'));
+      await tester.pump();
+      await tester.tap(find.text('Tasks'));
+      await tester.pump();
+    }
+
+    expect(tester.takeException(), isNull);
+  });
 }

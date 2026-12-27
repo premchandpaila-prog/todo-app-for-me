@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -102,6 +103,8 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   late DateTime _timelineDate;
   bool _updateDialogOpen = false;
   bool _notificationsInitialized = false;
+  int _lastSyncedRevision = -1;
+  Timer? _syncDebounce;
 
   @override
   void initState() {
@@ -118,6 +121,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _syncDebounce?.cancel();
     widget.store.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -126,7 +130,6 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.store.initialized) {
-      _syncNotifications();
       _notificationService.drainPendingActions();
       _checkForUpdatesSilently(force: false);
     }
@@ -136,9 +139,15 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
     if (!widget.store.initialized) return;
     if (!_notificationsInitialized) {
       _initNotifications();
-    } else {
-      _syncNotifications();
+      return;
     }
+    if (widget.store.scheduleRevision == _lastSyncedRevision) {
+      return;
+    }
+    _syncDebounce?.cancel();
+    _syncDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) _syncNotifications();
+    });
   }
 
   Future<void> _initNotifications() async {
@@ -151,6 +160,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
 
   Future<void> _syncNotifications() async {
     if (!widget.store.initialized) return;
+    _lastSyncedRevision = widget.store.scheduleRevision;
     await _notificationService.syncSchedule(
       tasks: widget.store.tasks,
       timeBlocks: widget.store.timeBlocks,
@@ -420,6 +430,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
                       store: widget.store,
                       onStartFocus: _startFocusOnTask,
                       updateService: _updateService,
+                      notificationService: _notificationService,
                     ),
                     FocusScreen(
                       key: _focusKey,
