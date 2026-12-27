@@ -14,6 +14,7 @@ class VesperStore extends ChangeNotifier {
   static const String _timeBlocksKey = 'vesper_time_blocks_v1';
   static const String _habitsKey = 'vesper_habits_v1';
   static const String _notifSettingsKey = 'vesper_notification_settings_v1';
+  static const String _checklistsKey = 'vesper_checklists_v1';
 
   final Uuid _uuid = const Uuid();
   SharedPreferences? _prefs;
@@ -23,6 +24,7 @@ class VesperStore extends ChangeNotifier {
   List<FocusSessionRecord> _focusSessions = [];
   List<TimeBlock> _timeBlocks = [];
   List<Habit> _habits = [];
+  List<Checklist> _checklists = [];
   NotificationSettings _notificationSettings = const NotificationSettings();
   bool _initialized = false;
   bool _isSyncing = false;
@@ -48,6 +50,14 @@ class VesperStore extends ChangeNotifier {
       List.unmodifiable(_focusSessions);
   List<TimeBlock> get timeBlocks => List.unmodifiable(_timeBlocks);
   List<Habit> get habits => List.unmodifiable(_habits);
+  List<Checklist> get checklists {
+    final sorted = List<Checklist>.from(_checklists)
+      ..sort((a, b) {
+        if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+    return List.unmodifiable(sorted);
+  }
   NotificationSettings get notificationSettings => _notificationSettings;
 
   Future<void> init() async {
@@ -59,6 +69,17 @@ class VesperStore extends ChangeNotifier {
     final timeBlocksJson = _prefs?.getString(_timeBlocksKey);
     final habitsJson = _prefs?.getString(_habitsKey);
     final notifSettingsJson = _prefs?.getString(_notifSettingsKey);
+    final checklistsJson = _prefs?.getString(_checklistsKey);
+
+    if (checklistsJson != null) {
+      try {
+        _checklists = (jsonDecode(checklistsJson) as List<dynamic>)
+            .map((e) => Checklist.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {
+        _checklists = [];
+      }
+    }
 
     if (notifSettingsJson != null) {
       try {
@@ -1131,6 +1152,231 @@ class VesperStore extends ChangeNotifier {
     _habits.add(habit);
     notifyListeners();
     await _persistHabits();
+  }
+
+  // Independent Checklists (separate from Tasks, Timeline & Lists/Categories)
+  Future<void> _persistChecklists() async {
+    await _prefs?.setString(
+      _checklistsKey,
+      jsonEncode(_checklists.map((c) => c.toJson()).toList()),
+    );
+  }
+
+  Checklist? checklistById(String? id) {
+    if (id == null) return null;
+    for (final c in _checklists) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Future<Checklist> addChecklist({
+    required String name,
+    String iconKey = 'shopping',
+    String colorHex = '#D5FA65',
+    bool isPinned = false,
+    List<ChecklistItem> items = const [],
+  }) async {
+    final now = DateTime.now();
+    final checklist = Checklist(
+      id: _uuid.v4(),
+      name: name.trim(),
+      iconKey: iconKey,
+      colorHex: colorHex,
+      isPinned: isPinned,
+      items: items,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _checklists.insert(0, checklist);
+    notifyListeners();
+    await _persistChecklists();
+    return checklist;
+  }
+
+  Future<void> updateChecklist(Checklist updated) async {
+    final idx = _checklists.indexWhere((c) => c.id == updated.id);
+    if (idx == -1) return;
+    _checklists[idx] = updated.copyWith(updatedAt: DateTime.now());
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<void> toggleChecklistPinned(String checklistId) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    _checklists[idx] = current.copyWith(
+      isPinned: !current.isPinned,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<Checklist?> duplicateChecklist(String checklistId) async {
+    final source = checklistById(checklistId);
+    if (source == null) return null;
+    final copiedItems = source.sortedItems
+        .asMap()
+        .entries
+        .map(
+          (e) => ChecklistItem(
+            id: _uuid.v4(),
+            title: e.value.title,
+            quantity: e.value.quantity,
+            isCompleted: false,
+            orderIndex: e.key,
+          ),
+        )
+        .toList();
+    return addChecklist(
+      name: '${source.name} (Copy)',
+      iconKey: source.iconKey,
+      colorHex: source.colorHex,
+      isPinned: false,
+      items: copiedItems,
+    );
+  }
+
+  Future<Checklist?> deleteChecklist(String checklistId) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return null;
+    final removed = _checklists.removeAt(idx);
+    notifyListeners();
+    await _persistChecklists();
+    return removed;
+  }
+
+  Future<void> restoreChecklist(Checklist checklist) async {
+    _checklists.add(checklist);
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<ChecklistItem?> addChecklistItem({
+    required String checklistId,
+    required String title,
+    String? quantity,
+  }) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    final trimmed = title.trim();
+    if (idx == -1 || trimmed.isEmpty) return null;
+    final current = _checklists[idx];
+    final nextOrder = current.items.isEmpty
+        ? 0
+        : current.items
+                .map((i) => i.orderIndex)
+                .reduce((a, b) => a > b ? a : b) +
+            1;
+    final item = ChecklistItem(
+      id: _uuid.v4(),
+      title: trimmed,
+      quantity: (quantity != null && quantity.trim().isNotEmpty)
+          ? quantity.trim()
+          : null,
+      orderIndex: nextOrder,
+    );
+    _checklists[idx] = current.copyWith(
+      items: [...current.items, item],
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+    return item;
+  }
+
+  Future<void> updateChecklistItem(
+    String checklistId,
+    ChecklistItem updated,
+  ) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    final nextItems = current.items
+        .map((i) => i.id == updated.id ? updated : i)
+        .toList();
+    _checklists[idx] = current.copyWith(
+      items: nextItems,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<void> toggleChecklistItem(String checklistId, String itemId) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    final nextItems = current.items
+        .map(
+          (i) => i.id == itemId
+              ? i.copyWith(isCompleted: !i.isCompleted)
+              : i,
+        )
+        .toList();
+    _checklists[idx] = current.copyWith(
+      items: nextItems,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<void> deleteChecklistItem(String checklistId, String itemId) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    final nextItems = current.items.where((i) => i.id != itemId).toList();
+    _checklists[idx] = current.copyWith(
+      items: nextItems,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<void> reorderChecklistItems(
+    String checklistId,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    final sorted = current.sortedItems;
+    if (oldIndex < 0 || oldIndex >= sorted.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    final clampedNew = newIndex.clamp(0, sorted.length - 1);
+    final moved = sorted.removeAt(oldIndex);
+    sorted.insert(clampedNew, moved);
+
+    final reindexed = sorted
+        .asMap()
+        .entries
+        .map((e) => e.value.copyWith(orderIndex: e.key))
+        .toList();
+    _checklists[idx] = current.copyWith(
+      items: reindexed,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
+  }
+
+  Future<void> resetChecklistItems(String checklistId) async {
+    final idx = _checklists.indexWhere((c) => c.id == checklistId);
+    if (idx == -1) return;
+    final current = _checklists[idx];
+    final reset = current.items
+        .map((i) => i.copyWith(isCompleted: false))
+        .toList();
+    _checklists[idx] = current.copyWith(
+      items: reset,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _persistChecklists();
   }
 }
 

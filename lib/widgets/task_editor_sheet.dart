@@ -510,67 +510,144 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
 
               const SizedBox(height: 18),
 
-              // Category Section
-              Text('LIST', style: VesperText.label(size: 10.5)),
-              const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: widget.store.categories.map((cat) {
-                    final selected = _categoryId == cat.id;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _categoryId = cat.id);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 13, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? cat.color.withValues(alpha: 0.16)
-                                : VesperColors.surfaceElevated,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: selected
-                                  ? cat.color.withValues(alpha: 0.55)
-                                  : VesperColors.hairline,
+              // Optional List (Category) Dropdown — preserves all existing Lists & task associations
+              Row(
+                children: [
+                  Text('LIST (OPTIONAL)', style: VesperText.label(size: 10.5)),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final ctrl = TextEditingController();
+                      final name = await showDialog<String>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          backgroundColor: VesperColors.surfaceElevated,
+                          title: Text(
+                            'New task list',
+                            style: VesperText.sans(
+                              size: 16,
+                              weight: FontWeight.w600,
+                              color: VesperColors.textPrimary,
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: cat.color,
-                                ),
-                              ),
-                              const SizedBox(width: 7),
-                              Text(
-                                cat.name,
-                                style: VesperText.sans(
-                                  size: 13,
-                                  weight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: selected
-                                      ? VesperColors.textPrimary
-                                      : VesperColors.textSecondary,
-                                ),
-                              ),
-                            ],
+                          content: TextField(
+                            controller: ctrl,
+                            autofocus: true,
+                            textCapitalization: TextCapitalization.sentences,
+                            style: VesperText.sans(
+                              size: 14,
+                              color: VesperColors.textPrimary,
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: 'Work, Personal, Study…',
+                            ),
                           ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: const Text('Cancel'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                final t = ctrl.text.trim();
+                                if (t.isNotEmpty) Navigator.of(ctx).pop(t);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: VesperColors.amber,
+                                foregroundColor: const Color(0xFF171B10),
+                                elevation: 0,
+                              ),
+                              child: const Text('Create'),
+                            ),
+                          ],
                         ),
+                      );
+                      ctrl.dispose();
+                      if (name != null && mounted) {
+                        await widget.store.addCategory(
+                          name: name,
+                          colorHex: VesperColors.colorToHex(VesperColors.amber),
+                          iconKey: 'star',
+                        );
+                        if (!mounted) return;
+                        setState(() {
+                          if (widget.store.categories.isNotEmpty) {
+                            _categoryId = widget.store.categories.last.id;
+                          }
+                        });
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: VesperColors.amberLight,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
                       ),
-                    );
-                  }).toList(),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 15),
+                    label: Text(
+                      'New',
+                      style: VesperText.sans(
+                        size: 12,
+                        weight: FontWeight.w600,
+                        color: VesperColors.amberLight,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_categoryId),
+                initialValue: widget.store.categories
+                        .any((c) => c.id == _categoryId)
+                    ? _categoryId
+                    : 'general',
+                dropdownColor: VesperColors.surfaceRaised,
+                style: VesperText.sans(
+                  size: 13.5,
+                  color: VesperColors.textPrimary,
                 ),
+                decoration: const InputDecoration(
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                ),
+                items: [
+                  if (!widget.store.categories.any((c) => c.id == 'general'))
+                    const DropdownMenuItem<String>(
+                      value: 'general',
+                      child: Text('General (None)'),
+                    ),
+                  ...widget.store.categories.map(
+                    (cat) => DropdownMenuItem<String>(
+                      value: cat.id,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: cat.color,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Text(cat.name),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _categoryId = val);
+                  }
+                },
               ),
 
               const SizedBox(height: 18),

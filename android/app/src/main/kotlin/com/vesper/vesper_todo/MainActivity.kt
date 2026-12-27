@@ -129,7 +129,7 @@ class MainActivity : FlutterActivity() {
                         val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
                         val snoozeMinutes = call.argument<Int>("snoozeMinutes") ?: 10
                         val soundType = call.argument<String>("soundType") ?: "default"
-                        NotificationScheduler.syncNotifications(
+                        val syncResult = NotificationScheduler.syncNotifications(
                             this,
                             items,
                             validOverdueKeys,
@@ -138,7 +138,7 @@ class MainActivity : FlutterActivity() {
                             snoozeMinutes,
                             soundType
                         )
-                        result.success(true)
+                        result.success(syncResult)
                     }
                     "previewSound" -> {
                         val soundType = call.argument<String>("soundType") ?: "default"
@@ -149,13 +149,35 @@ class MainActivity : FlutterActivity() {
                         val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
                         val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
                         val soundType = call.argument<String>("soundType") ?: "default"
-                        NotificationScheduler.sendTestNotification(
+                        val testResult = NotificationScheduler.sendTestNotification(
                             this,
                             soundEnabled,
                             vibrationEnabled,
                             soundType
                         )
-                        result.success(true)
+                        result.success(testResult)
+                    }
+                    "scheduleTestInOneMinute" -> {
+                        val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                        val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        val soundType = call.argument<String>("soundType") ?: "default"
+                        val testResult = NotificationScheduler.scheduleTestInOneMinute(
+                            this,
+                            soundEnabled,
+                            vibrationEnabled,
+                            soundType
+                        )
+                        result.success(testResult)
+                    }
+                    "shareText" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val subject = call.argument<String>("subject")
+                        if (text.isBlank()) {
+                            result.success(false)
+                        } else {
+                            NotificationScheduler.shareText(this, text, subject)
+                            result.success(true)
+                        }
                     }
                     "getPermissionStatus" -> {
                         result.success(NotificationScheduler.getPermissionStatus(this))

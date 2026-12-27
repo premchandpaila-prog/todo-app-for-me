@@ -82,6 +82,24 @@ class NotificationSchedulePlan {
   final List<String> validOverdueKeys;
 }
 
+class NotificationSyncResult {
+  const NotificationSyncResult({
+    required this.success,
+    this.scheduledCount = 0,
+    this.notificationsAllowed = true,
+    this.exactAlarmsAllowed = true,
+    this.triggerAtMillis,
+    this.errorMessage,
+  });
+
+  final bool success;
+  final int scheduledCount;
+  final bool notificationsAllowed;
+  final bool exactAlarmsAllowed;
+  final int? triggerAtMillis;
+  final String? errorMessage;
+}
+
 class NotificationService {
   NotificationService();
 
@@ -90,6 +108,8 @@ class NotificationService {
 
   bool _listenerAttached = false;
   void Function(NotificationTapPayload payload)? _onTap;
+  String? lastSyncError;
+  int lastScheduledCount = 0;
 
   /// Deterministic positive 31-bit notification ID so updates replace cleanly
   /// without ever colliding or creating duplicates.
@@ -289,13 +309,15 @@ class NotificationService {
     }
   }
 
-  Future<void> syncSchedule({
+  Future<NotificationSyncResult> syncSchedule({
     required List<TodoTask> tasks,
     required List<TimeBlock> timeBlocks,
     List<Habit> habits = const [],
     NotificationSettings settings = const NotificationSettings(),
   }) async {
-    if (!_isAndroid) return;
+    if (!_isAndroid) {
+      return const NotificationSyncResult(success: true, scheduledCount: 0);
+    }
     final plan = buildSchedulePlan(
       tasks: tasks,
       timeBlocks: timeBlocks,
@@ -303,15 +325,41 @@ class NotificationService {
       settings: settings,
     );
     try {
-      await _channel.invokeMethod<bool>('syncNotifications', {
-        'items': plan.items.map((e) => e.toMap()).toList(),
-        'validOverdueKeys': plan.validOverdueKeys,
-        'soundEnabled': settings.soundEnabled,
-        'vibrationEnabled': settings.vibrationEnabled,
-        'snoozeMinutes': settings.snoozeMinutes,
-        'soundType': settings.soundType,
-      });
-    } catch (_) {}
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'syncNotifications',
+        {
+          'items': plan.items.map((e) => e.toMap()).toList(),
+          'validOverdueKeys': plan.validOverdueKeys,
+          'soundEnabled': settings.soundEnabled,
+          'vibrationEnabled': settings.vibrationEnabled,
+          'snoozeMinutes': settings.snoozeMinutes,
+          'soundType': settings.soundType,
+        },
+      );
+      final success = raw == null || raw['success'] == true;
+      final scheduledCount =
+          (raw?['scheduledCount'] as num?)?.toInt() ?? plan.items.length;
+      final notificationsAllowed = raw?['notificationsAllowed'] != false;
+      final exactAlarmsAllowed = raw?['exactAlarmsAllowed'] != false;
+      final error = raw?['error']?.toString();
+      lastSyncError = success ? null : (error ?? 'Failed to schedule reminders.');
+      lastScheduledCount = scheduledCount;
+      return NotificationSyncResult(
+        success: success,
+        scheduledCount: scheduledCount,
+        notificationsAllowed: notificationsAllowed,
+        exactAlarmsAllowed: exactAlarmsAllowed,
+        errorMessage: error,
+      );
+    } catch (e) {
+      final message = e.toString();
+      lastSyncError = message;
+      return NotificationSyncResult(
+        success: false,
+        scheduledCount: 0,
+        errorMessage: message,
+      );
+    }
   }
 
   Future<void> previewSound(String soundType) async {
@@ -323,15 +371,83 @@ class NotificationService {
     } catch (_) {}
   }
 
-  Future<void> sendTestNotification(NotificationSettings settings) async {
-    if (!_isAndroid) return;
+  Future<NotificationSyncResult> sendTestNotification(
+    NotificationSettings settings,
+  ) async {
+    if (!_isAndroid) {
+      return const NotificationSyncResult(
+        success: false,
+        errorMessage: 'Test notifications are supported on Android devices.',
+      );
+    }
     try {
-      await _channel.invokeMethod<void>('sendTestNotification', {
-        'soundEnabled': settings.soundEnabled,
-        'vibrationEnabled': settings.vibrationEnabled,
-        'soundType': settings.soundType,
-      });
-    } catch (_) {}
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'sendTestNotification',
+        {
+          'soundEnabled': settings.soundEnabled,
+          'vibrationEnabled': settings.vibrationEnabled,
+          'soundType': settings.soundType,
+        },
+      );
+      final success = raw == null || raw['success'] == true;
+      return NotificationSyncResult(
+        success: success,
+        errorMessage: raw?['error']?.toString(),
+      );
+    } catch (e) {
+      return NotificationSyncResult(
+        success: false,
+        errorMessage: e.toString(),
+      );
+    }
+  }
+
+  Future<NotificationSyncResult> scheduleTestInOneMinute(
+    NotificationSettings settings,
+  ) async {
+    if (!_isAndroid) {
+      return const NotificationSyncResult(
+        success: false,
+        errorMessage: 'Scheduled tests are supported on Android devices.',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'scheduleTestInOneMinute',
+        {
+          'soundEnabled': settings.soundEnabled,
+          'vibrationEnabled': settings.vibrationEnabled,
+          'soundType': settings.soundType,
+        },
+      );
+      final success = raw != null && raw['success'] == true;
+      return NotificationSyncResult(
+        success: success,
+        exactAlarmsAllowed: raw?['exactAlarmsAllowed'] != false,
+        triggerAtMillis: (raw?['triggerAtMillis'] as num?)?.toInt(),
+        errorMessage: raw?['error']?.toString(),
+      );
+    } catch (e) {
+      return NotificationSyncResult(
+        success: false,
+        errorMessage: e.toString(),
+      );
+    }
+  }
+
+  Future<bool> shareText(String text, {String? subject}) async {
+    if (text.trim().isEmpty) return false;
+    if (_isAndroid) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('shareText', {
+          'text': text,
+          'subject': subject,
+        });
+        if (ok == true) return true;
+      } catch (_) {}
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    return false;
   }
 
   Future<NotificationPermissionStatus> getPermissionStatus() async {

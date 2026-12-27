@@ -4,9 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'data/vesper_store.dart';
 import 'models/todo_models.dart';
+import 'screens/checklists_screen.dart';
 import 'screens/focus_screen.dart';
 import 'screens/habits_screen.dart';
-import 'screens/lists_screen.dart';
 import 'screens/today_screen.dart';
 import 'screens/upcoming_screen.dart';
 import 'services/notification_service.dart';
@@ -131,6 +131,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.store.initialized) {
       _notificationService.drainPendingActions();
+      _syncNotifications();
       _checkForUpdatesSilently(force: false);
     }
   }
@@ -161,11 +162,19 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   Future<void> _syncNotifications() async {
     if (!widget.store.initialized) return;
     _lastSyncedRevision = widget.store.scheduleRevision;
-    await _notificationService.syncSchedule(
+    final result = await _notificationService.syncSchedule(
       tasks: widget.store.tasks,
       timeBlocks: widget.store.timeBlocks,
       habits: widget.store.habits,
       settings: widget.store.notificationSettings,
+    );
+    if (!mounted || result.success || result.errorMessage == null) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 3500),
+        content: Text('Reminder sync issue: ${result.errorMessage}'),
+      ),
     );
   }
 
@@ -324,6 +333,13 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
       );
       return;
     }
+    if (_tabIndex == 3) {
+      showChecklistEditorSheet(
+        context: context,
+        store: widget.store,
+      );
+      return;
+    }
     if (_tabIndex == 0 && _todayMode == TodayViewMode.timeline) {
       showTimeBlockEditorSheet(
         context: context,
@@ -426,9 +442,8 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
                       onStartFocus: _startFocusOnTask,
                     ),
                     HabitsScreen(store: widget.store),
-                    ListsScreen(
+                    ChecklistsScreen(
                       store: widget.store,
-                      onStartFocus: _startFocusOnTask,
                       updateService: _updateService,
                       notificationService: _notificationService,
                     ),

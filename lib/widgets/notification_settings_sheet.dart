@@ -486,46 +486,153 @@ class _NotificationSettingsSheetState extends State<_NotificationSettingsSheet>
                   ),
                 ],
 
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: OutlinedButton.icon(
-                    onPressed: enabled
-                        ? () async {
-                            HapticFeedback.mediumImpact();
-                            await service.sendTestNotification(s);
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).clearSnackBars();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                duration: Duration(milliseconds: 2200),
-                                content: Text('Test notification sent.'),
-                              ),
-                            );
-                          }
-                        : null,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: VesperColors.amberLight,
-                      side: BorderSide(
-                        color: VesperColors.amber.withValues(alpha: 0.45),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                if (service.lastSyncError != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: VesperColors.terracottaSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: VesperColors.terracotta.withValues(alpha: 0.35),
                       ),
                     ),
-                    icon: const Icon(Icons.notifications_none_rounded, size: 17),
-                    label: Text(
-                      'Send Test Notification',
+                    child: Text(
+                      'Last sync error: ${service.lastSyncError}',
                       style: VesperText.sans(
-                        size: 13.5,
-                        weight: FontWeight.w600,
-                        color: enabled
-                            ? VesperColors.amberLight
-                            : VesperColors.textDisabled,
+                        size: 11.5,
+                        color: VesperColors.terracotta,
                       ),
                     ),
                   ),
+                ],
+
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: enabled
+                              ? () async {
+                                  HapticFeedback.mediumImpact();
+                                  final res =
+                                      await service.sendTestNotification(s);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context)
+                                      .clearSnackBars();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      duration:
+                                          const Duration(milliseconds: 2600),
+                                      content: Text(
+                                        res.success
+                                            ? 'Test notification sent.'
+                                            : (res.errorMessage ??
+                                                'Failed to send test notification.'),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              : null,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: VesperColors.amberLight,
+                            side: BorderSide(
+                              color: VesperColors.amber.withValues(alpha: 0.45),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.notifications_none_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            'Test Now',
+                            style: VesperText.sans(
+                              size: 12.5,
+                              weight: FontWeight.w600,
+                              color: enabled
+                                  ? VesperColors.amberLight
+                                  : VesperColors.textDisabled,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: enabled
+                              ? () async {
+                                  HapticFeedback.mediumImpact();
+                                  final res = await service
+                                      .scheduleTestInOneMinute(s);
+                                  if (!context.mounted) return;
+                                  final String msg;
+                                  if (res.success &&
+                                      res.triggerAtMillis != null) {
+                                    final dt =
+                                        DateTime.fromMillisecondsSinceEpoch(
+                                      res.triggerAtMillis!,
+                                    );
+                                    final time = TimeBlock.formatMinutes(
+                                      dt.hour * 60 + dt.minute,
+                                    );
+                                    final exactNote = res.exactAlarmsAllowed
+                                        ? ''
+                                        : ' (approximate — allow exact alarms for precision)';
+                                    msg =
+                                        'Test scheduled for $time$exactNote.';
+                                  } else {
+                                    msg = res.errorMessage ??
+                                        'Failed to schedule 1-minute test.';
+                                  }
+                                  ScaffoldMessenger.of(context)
+                                      .clearSnackBars();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      duration:
+                                          const Duration(milliseconds: 3000),
+                                      content: Text(msg),
+                                    ),
+                                  );
+                                }
+                              : null,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: VesperColors.amberLight,
+                            side: BorderSide(
+                              color: VesperColors.amber.withValues(alpha: 0.45),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.schedule_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            'Test in 1 Min',
+                            style: VesperText.sans(
+                              size: 12.5,
+                              weight: FontWeight.w600,
+                              color: enabled
+                                  ? VesperColors.amberLight
+                                  : VesperColors.textDisabled,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

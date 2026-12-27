@@ -63,9 +63,9 @@ class CustomBottomNav extends StatelessWidget {
                         onTap: () => onSelectTab(2),
                       ),
                       _NavItem(
-                        icon: Icons.grid_view_outlined,
-                        activeIcon: Icons.grid_view_rounded,
-                        label: 'Lists',
+                        icon: Icons.checklist_outlined,
+                        activeIcon: Icons.checklist_rounded,
+                        label: 'Checklists',
                         selected: currentIndex == 3,
                         onTap: () => onSelectTab(3),
                       ),

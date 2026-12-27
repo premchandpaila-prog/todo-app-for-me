@@ -1137,5 +1137,151 @@ class NotificationSettings {
       );
 }
 
+class ChecklistItem {
+  const ChecklistItem({
+    required this.id,
+    required this.title,
+    this.quantity,
+    this.isCompleted = false,
+    this.orderIndex = 0,
+  });
+
+  final String id;
+  final String title;
+  final String? quantity;
+  final bool isCompleted;
+  final int orderIndex;
+
+  bool get hasQuantity => quantity != null && quantity!.trim().isNotEmpty;
+
+  ChecklistItem copyWith({
+    String? title,
+    String? quantity,
+    bool clearQuantity = false,
+    bool? isCompleted,
+    int? orderIndex,
+  }) {
+    return ChecklistItem(
+      id: id,
+      title: title ?? this.title,
+      quantity: clearQuantity ? null : (quantity ?? this.quantity),
+      isCompleted: isCompleted ?? this.isCompleted,
+      orderIndex: orderIndex ?? this.orderIndex,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'quantity': quantity,
+        'isCompleted': isCompleted,
+        'orderIndex': orderIndex,
+      };
+
+  factory ChecklistItem.fromJson(Map<String, dynamic> json) => ChecklistItem(
+        id: json['id'] as String,
+        title: json['title'] as String? ?? '',
+        quantity: json['quantity'] as String?,
+        isCompleted: json['isCompleted'] as bool? ?? false,
+        orderIndex: (json['orderIndex'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class Checklist {
+  const Checklist({
+    required this.id,
+    required this.name,
+    this.iconKey = 'shopping',
+    this.colorHex = '#D5FA65',
+    this.isPinned = false,
+    this.items = const [],
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String iconKey;
+  final String colorHex;
+  final bool isPinned;
+  final List<ChecklistItem> items;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  Color get color => VesperColors.hexToColor(colorHex);
+  IconData get icon => VesperIcons.fromKey(iconKey);
+
+  int get totalCount => items.length;
+  int get completedCount => items.where((i) => i.isCompleted).length;
+  double get progress =>
+      items.isEmpty ? 0.0 : (completedCount / items.length).clamp(0.0, 1.0);
+
+  /// Active items first (ordered by `orderIndex`), completed items moved to the bottom.
+  List<ChecklistItem> get sortedItems {
+    final active = items.where((i) => !i.isCompleted).toList()
+      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    final done = items.where((i) => i.isCompleted).toList()
+      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    return [...active, ...done];
+  }
+
+  String toShareText() {
+    final buffer = StringBuffer()..writeln(name);
+    for (final item in sortedItems) {
+      final mark = item.isCompleted ? '[x]' : '[ ]';
+      final qty = item.hasQuantity ? ' (${item.quantity!.trim()})' : '';
+      buffer.writeln('$mark ${item.title}$qty');
+    }
+    return buffer.toString().trimRight();
+  }
+
+  Checklist copyWith({
+    String? name,
+    String? iconKey,
+    String? colorHex,
+    bool? isPinned,
+    List<ChecklistItem>? items,
+    DateTime? updatedAt,
+  }) {
+    return Checklist(
+      id: id,
+      name: name ?? this.name,
+      iconKey: iconKey ?? this.iconKey,
+      colorHex: colorHex ?? this.colorHex,
+      isPinned: isPinned ?? this.isPinned,
+      items: items ?? this.items,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'iconKey': iconKey,
+        'colorHex': colorHex,
+        'isPinned': isPinned,
+        'items': items.map((i) => i.toJson()).toList(),
+        'createdAt': createdAt.toIso8601String(),
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  factory Checklist.fromJson(Map<String, dynamic> json) => Checklist(
+        id: json['id'] as String,
+        name: json['name'] as String? ?? 'Checklist',
+        iconKey: json['iconKey'] as String? ?? 'shopping',
+        colorHex: json['colorHex'] as String? ?? '#D5FA65',
+        isPinned: json['isPinned'] as bool? ?? false,
+        items: (json['items'] as List<dynamic>? ?? [])
+            .map((e) => ChecklistItem.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+            DateTime.now(),
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
+            DateTime.now(),
+      );
+}
+
+
 
 

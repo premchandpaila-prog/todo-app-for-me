@@ -460,19 +460,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // Walk every tab rapidly and assert inactive tabs become strictly offstage
-    for (final tabLabel in const ['Plan', 'Lists', 'Focus', 'Habits']) {
+    for (final tabLabel in const ['Plan', 'Checklists', 'Focus', 'Habits']) {
       await tester.tap(find.text(tabLabel).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pump();
     }
 
-    // Only Habits should remain visible on screen — Focus/Lists/Plan/Today must be offstage
+    // Only Habits should remain visible on screen — Focus/Checklists/Plan/Today must be offstage
     expect(find.text('CONSISTENCY'), findsOneWidget);
     expect(find.text('STREAK'), findsOneWidget);
     expect(find.text('LONGEST'), findsOneWidget);
     expect(find.text('DEEP WORK'), findsNothing);
-    expect(find.text('ORGANIZE'), findsNothing);
+    expect(find.text('CHECKLISTS'), findsNothing);
     expect(find.text('Upcoming'), findsNothing);
     await tester.drag(find.text('STREAK'), const Offset(0, -450));
     await tester.pump(const Duration(milliseconds: 300));
@@ -800,5 +800,119 @@ void main() {
     }
 
     expect(tester.takeException(), isNull);
+  });
+
+  test('Checklists support CRUD, pinning, reorder, reset, share, persistence, and do not touch scheduleRevision',
+      () async {
+    final store = VesperStore();
+    await store.init();
+    final initialRev = store.scheduleRevision;
+
+    final first = await store.addChecklist(
+      name: 'Weekly Groceries',
+      iconKey: 'shopping',
+      colorHex: '#4CC38A',
+      isPinned: false,
+    );
+    final pinned = await store.addChecklist(
+      name: 'Travel Packing',
+      iconKey: 'plane',
+      colorHex: '#4F9CF9',
+      isPinned: true,
+    );
+
+    // Pinned checklists sort first
+    expect(store.checklists.first.id, pinned.id);
+
+    // Add items (with optional quantity)
+    final milk = await store.addChecklistItem(
+      checklistId: first.id,
+      title: 'Milk',
+      quantity: '2L',
+    );
+    final eggs = await store.addChecklistItem(
+      checklistId: first.id,
+      title: 'Eggs',
+      quantity: '12',
+    );
+    final bread = await store.addChecklistItem(
+      checklistId: first.id,
+      title: 'Bread',
+    );
+    expect(milk, isNotNull);
+    expect(eggs, isNotNull);
+    expect(bread, isNotNull);
+
+    // Completing an item moves it to the bottom in sortedItems
+    await store.toggleChecklistItem(first.id, milk!.id);
+    final afterToggle = store.checklistById(first.id)!;
+    expect(afterToggle.completedCount, 1);
+    expect(afterToggle.totalCount, 3);
+    expect(afterToggle.sortedItems.last.id, milk.id);
+
+    // Reorder items (sortedItems is [Eggs, Bread, Milk]; move Bread to top)
+    await store.reorderChecklistItems(first.id, 1, 0);
+    final afterReorder = store.checklistById(first.id)!;
+    expect(afterReorder.sortedItems.first.id, bread!.id);
+
+    // Share text includes quantities and checkmarks
+    final shared = afterReorder.toShareText();
+    expect(shared, contains('Weekly Groceries'));
+    expect(shared, contains('2L'));
+    expect(shared, contains('[x] Milk'));
+    expect(shared, contains('[ ] Bread'));
+
+    // Duplicate creates a separate copy
+    final copy = await store.duplicateChecklist(first.id);
+    expect(copy, isNotNull);
+    expect(copy!.name, contains('Copy'));
+    expect(copy.items.length, 3);
+
+    // Reset all checkboxes clears completions
+    await store.resetChecklistItems(first.id);
+    expect(store.checklistById(first.id)!.completedCount, 0);
+
+    // Pin toggle reorders
+    await store.toggleChecklistPinned(first.id);
+    expect(store.checklistById(first.id)!.isPinned, isTrue);
+
+    // Checklists are completely independent of notification scheduling
+    expect(store.scheduleRevision, initialRev);
+
+    // Persistence across store reload
+    final reloaded = VesperStore();
+    await reloaded.init();
+    expect(reloaded.checklistById(first.id)?.items.length, 3);
+    expect(reloaded.checklistById(first.id)?.name, 'Weekly Groceries');
+    expect(reloaded.checklistById(pinned.id)?.isPinned, isTrue);
+
+    // Delete & restore
+    final removed = await reloaded.deleteChecklist(first.id);
+    expect(removed, isNotNull);
+    expect(reloaded.checklistById(first.id), isNull);
+    await reloaded.restoreChecklist(removed!);
+    expect(reloaded.checklistById(first.id), isNotNull);
+  });
+
+  test('NotificationSettings soundType serializes cleanly and NotificationSyncResult tracks errors',
+      () {
+    const settings = NotificationSettings(
+      masterEnabled: true,
+      soundEnabled: true,
+      vibrationEnabled: true,
+      soundType: 'alarm',
+      snoozeMinutes: 15,
+    );
+    final roundTrip = NotificationSettings.fromJson(settings.toJson());
+    expect(roundTrip.soundType, 'alarm');
+    expect(roundTrip.snoozeMinutes, 15);
+    expect(roundTrip.soundEnabled, isTrue);
+
+    const failure = NotificationSyncResult(
+      success: false,
+      errorMessage: 'Notifications permission is disabled.',
+    );
+    expect(failure.success, isFalse);
+    expect(failure.errorMessage, isNotNull);
   });
 }
