@@ -28,15 +28,16 @@ class TimelineView extends StatefulWidget {
   State<TimelineView> createState() => _TimelineViewState();
 }
 
-class _TimelineViewState extends State<TimelineView> {
+class _TimelineViewState extends State<TimelineView>
+    with WidgetsBindingObserver {
   static const double _hourHeight = 80.0;
-  static const double _gutterWidth = 60.0;
+  static const double _gutterWidth = 68.0;
   static const double _timelineTopPad = 16.0;
   static const double _timelineBottomPad = 136.0;
   static const int _weekPageCenter = 520;
 
   static final DateFormat _monthFormat = DateFormat('MMMM yyyy');
-  static final DateFormat _time24Format = DateFormat('HH:mm');
+  static final DateFormat _time12Format = DateFormat('h:mm a');
 
   final ScrollController _scrollCtrl = ScrollController();
   late final PageController _weekPageCtrl;
@@ -58,6 +59,7 @@ class _TimelineViewState extends State<TimelineView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final now = DateTime.now();
     _nowNotifier = ValueNotifier<DateTime>(now);
     final today = DateTime(now.year, now.month, now.day);
@@ -66,14 +68,33 @@ class _TimelineViewState extends State<TimelineView> {
       initialPage: _weekPageForDate(widget.selectedDate),
     );
 
-    _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) {
-        _nowNotifier.value = DateTime.now();
-      }
-    });
+    _scheduleNextMinuteTick();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollNearCurrentTime(animate: false);
     });
+  }
+
+  void _scheduleNextMinuteTick() {
+    _clockTimer?.cancel();
+    final now = DateTime.now();
+    final millisUntilNextMinute =
+        ((60 - now.second) * 1000) - now.millisecond + 25;
+    _clockTimer = Timer(
+      Duration(milliseconds: millisUntilNextMinute.clamp(100, 60100)),
+      () {
+        if (!mounted) return;
+        _nowNotifier.value = DateTime.now();
+        _scheduleNextMinuteTick();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _nowNotifier.value = DateTime.now();
+      _scheduleNextMinuteTick();
+    }
   }
 
   @override
@@ -101,6 +122,7 @@ class _TimelineViewState extends State<TimelineView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _nowNotifier.dispose();
     _weekPageCtrl.dispose();
@@ -672,20 +694,24 @@ class _TimelineViewState extends State<TimelineView> {
                             Positioned(
                               left: 0,
                               top: _timelineTopPad + hour * _hourHeight - 7,
+                              height: 14,
                               width: _gutterWidth - 16,
                               child: ValueListenableBuilder<DateTime>(
                                 valueListenable: _nowNotifier,
-                                builder: (_, now, _) => Text(
-                                  TimeBlock.formatHourLabel(hour),
-                                  textAlign: TextAlign.right,
-                                  style: VesperText.mono(
-                                    size: 10,
-                                    weight: isToday && hour == now.hour
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color: isToday && hour == now.hour
-                                        ? VesperColors.amberLight
-                                        : VesperColors.textTertiary,
+                                builder: (_, now, _) => Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    TimeBlock.formatHourLabel(hour),
+                                    textAlign: TextAlign.right,
+                                    style: VesperText.mono(
+                                      size: 10,
+                                      weight: isToday && hour == now.hour
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: isToday && hour == now.hour
+                                          ? VesperColors.amberLight
+                                          : VesperColors.textTertiary,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -714,56 +740,78 @@ class _TimelineViewState extends State<TimelineView> {
                             ValueListenableBuilder<DateTime>(
                               valueListenable: _nowNotifier,
                               builder: (_, now, _) {
-                                final nowMinutes = now.hour * 60 + now.minute;
+                                final nowMinutes = now.hour * 60 +
+                                    now.minute +
+                                    (now.second / 60.0);
                                 final nowTop = _timelineTopPad +
                                     (nowMinutes / 60.0) * _hourHeight;
+                                const indicatorHeight = 18.0;
                                 return Positioned(
-                                  left: 6,
+                                  left: 2,
                                   right: 12,
-                                  top: nowTop - 9,
+                                  top: nowTop - (indicatorHeight / 2),
+                                  height: indicatorHeight,
                                   child: IgnorePointer(
-                                    child: Row(
+                                    child: Stack(
+                                      alignment: Alignment.centerLeft,
                                       children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: VesperColors.amber,
-                                            borderRadius:
-                                                BorderRadius.circular(5),
-                                          ),
-                                          child: Text(
-                                            _time24Format.format(now),
-                                            style: VesperText.mono(
-                                              size: 9,
-                                              weight: FontWeight.w700,
-                                              color: const Color(0xFF171B10),
+                                        // 12-hour neon-lime time badge
+                                        Positioned(
+                                          left: 0,
+                                          width: _gutterWidth - 16,
+                                          child: Align(
+                                            alignment: Alignment.centerRight,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: VesperColors.amber,
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                _time12Format.format(now),
+                                                maxLines: 1,
+                                                style: VesperText.mono(
+                                                  size: 8.0,
+                                                  weight: FontWeight.w700,
+                                                  color:
+                                                      const Color(0xFF171B10),
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
-                                        Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: VesperColors.amber,
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: VesperColors.amber
-                                                    .withValues(alpha: 0.45),
-                                                blurRadius: 8,
-                                                spreadRadius: 1,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        Expanded(
+                                        // Horizontal green line starting at rail node
+                                        Positioned(
+                                          left: _gutterWidth - 10,
+                                          right: 0,
                                           child: Container(
                                             height: 1.5,
                                             color: VesperColors.amber,
+                                          ),
+                                        ),
+                                        // Glowing circular node centered on the vertical rail
+                                        Positioned(
+                                          left: _gutterWidth - 14,
+                                          child: Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: VesperColors.amber,
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: VesperColors.amber
+                                                      .withValues(alpha: 0.45),
+                                                  blurRadius: 8,
+                                                  spreadRadius: 1,
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ],
