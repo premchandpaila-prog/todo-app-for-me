@@ -7,6 +7,8 @@ import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
 import '../theme/vesper_theme.dart';
 import 'time_block_editor_sheet.dart';
+import 'vesper_checkbox.dart';
+import 'vesper_mascot.dart';
 
 class TimelineView extends StatefulWidget {
   const TimelineView({
@@ -27,14 +29,17 @@ class TimelineView extends StatefulWidget {
 }
 
 class _TimelineViewState extends State<TimelineView> {
-  static const double _hourHeight = 76.0;
-  static const double _gutterWidth = 58.0;
-  static const double _timelineTopPad = 14.0;
-  static const double _timelineBottomPad = 132.0;
+  static const double _hourHeight = 80.0;
+  static const double _gutterWidth = 60.0;
+  static const double _timelineTopPad = 16.0;
+  static const double _timelineBottomPad = 136.0;
+  static const int _weekPageCenter = 520;
 
   final ScrollController _scrollCtrl = ScrollController();
+  late final PageController _weekPageCtrl;
+  late final ValueNotifier<DateTime> _nowNotifier;
+  late final DateTime _anchorMonday;
   Timer? _clockTimer;
-  DateTime _now = DateTime.now();
   bool _hasAutoScrolled = false;
 
   // Live drag / resize state
@@ -50,9 +55,17 @@ class _TimelineViewState extends State<TimelineView> {
   @override
   void initState() {
     super.initState();
-    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    final now = DateTime.now();
+    _nowNotifier = ValueNotifier<DateTime>(now);
+    final today = DateTime(now.year, now.month, now.day);
+    _anchorMonday = today.subtract(Duration(days: today.weekday - 1));
+    _weekPageCtrl = PageController(
+      initialPage: _weekPageForDate(widget.selectedDate),
+    );
+
+    _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) {
-        setState(() => _now = DateTime.now());
+        _nowNotifier.value = DateTime.now();
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -61,31 +74,78 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   @override
+  void didUpdateWidget(covariant TimelineView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_isSameDay(oldWidget.selectedDate, widget.selectedDate)) {
+      final targetPage = _weekPageForDate(widget.selectedDate);
+      if (_weekPageCtrl.hasClients) {
+        final currentPage = _weekPageCtrl.page?.round() ?? _weekPageCenter;
+        if (currentPage != targetPage) {
+          final reduced = MediaQuery.disableAnimationsOf(context);
+          if (reduced) {
+            _weekPageCtrl.jumpToPage(targetPage);
+          } else {
+            _weekPageCtrl.animateToPage(
+              targetPage,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _clockTimer?.cancel();
+    _nowNotifier.dispose();
+    _weekPageCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
+
+  DateTime get _now => _nowNotifier.value;
+
+  DateTime _dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
   bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
   bool get _isViewingToday => _isSameDay(widget.selectedDate, _now);
 
+  int _weekPageForDate(DateTime date) {
+    final target = _dayOnly(date);
+    final diffDays = target.difference(_anchorMonday).inDays;
+    final weekOffset = (diffDays / 7).floor();
+    return _weekPageCenter + weekOffset;
+  }
+
+  DateTime _mondayForPage(int page) {
+    final weekOffset = page - _weekPageCenter;
+    return _anchorMonday.add(Duration(days: weekOffset * 7));
+  }
+
   void _scrollNearCurrentTime({bool animate = true}) {
     if (!mounted || !_scrollCtrl.hasClients) return;
+    final now = _nowNotifier.value;
     final targetMinute = _isViewingToday
-        ? (_now.hour * 60 + _now.minute - 90).clamp(0, 1200)
+        ? (now.hour * 60 + now.minute - 90).clamp(0, 1200)
         : 8 * 60;
     final targetOffset = ((targetMinute / 60.0) * _hourHeight)
         .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
 
     if (animate) {
-      _scrollCtrl.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 420),
-        curve: Curves.easeOutCubic,
-      );
+      final reduced = MediaQuery.disableAnimationsOf(context);
+      if (reduced) {
+        _scrollCtrl.jumpTo(targetOffset);
+      } else {
+        _scrollCtrl.animateTo(
+          targetOffset,
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+        );
+      }
     } else if (!_hasAutoScrolled) {
       _scrollCtrl.jumpTo(targetOffset);
       _hasAutoScrolled = true;
@@ -93,28 +153,22 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Future<void> _pickDate() async {
+    final now = _now;
     final picked = await showDatePicker(
       context: context,
       initialDate: widget.selectedDate,
-      firstDate: _now.subtract(const Duration(days: 365)),
-      lastDate: _now.add(const Duration(days: 365 * 5)),
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now.add(const Duration(days: 365 * 5)),
     );
     if (picked == null) return;
     HapticFeedback.selectionClick();
-    final normalized = DateTime(picked.year, picked.month, picked.day);
-    widget.onSelectedDateChanged(normalized);
-  }
-
-  void _shiftDay(int delta) {
-    HapticFeedback.selectionClick();
-    final d = widget.selectedDate;
-    widget.onSelectedDateChanged(DateTime(d.year, d.month, d.day + delta));
+    widget.onSelectedDateChanged(_dayOnly(picked));
   }
 
   void _jumpToToday() {
     HapticFeedback.selectionClick();
-    final today = DateTime(_now.year, _now.month, _now.day);
-    widget.onSelectedDateChanged(today);
+    final now = _now;
+    widget.onSelectedDateChanged(_dayOnly(now));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollNearCurrentTime(animate: true);
     });
@@ -130,6 +184,22 @@ class _TimelineViewState extends State<TimelineView> {
       store: widget.store,
       selectedDate: widget.selectedDate,
       initialStartMinutes: snapped,
+      onStartFocus: widget.onStartFocus,
+    );
+  }
+
+  void _openAddForGap(FreeTimeGap gap) {
+    HapticFeedback.selectionClick();
+    final start = TimeBlock.snapTo15(gap.startMinutes)
+        .clamp(0, TimeBlock.maxStartMinutes);
+    final available = (gap.endMinutes - start).clamp(15, 1440 - start);
+    final suggestedDuration = available.clamp(15, 60);
+    showTimeBlockEditorSheet(
+      context: context,
+      store: widget.store,
+      selectedDate: widget.selectedDate,
+      initialStartMinutes: start,
+      initialDurationMinutes: suggestedDuration,
       onStartFocus: widget.onStartFocus,
     );
   }
@@ -154,7 +224,7 @@ class _TimelineViewState extends State<TimelineView> {
     final deltaMins = (dy / _hourHeight) * 60.0;
     final maxStart =
         (1440 - _dragOriginDuration).clamp(0, TimeBlock.maxStartMinutes);
-    final nextStart = TimeBlock.snapTo5((_dragOriginStart + deltaMins).round())
+    final nextStart = TimeBlock.snapTo15((_dragOriginStart + deltaMins).round())
         .clamp(0, maxStart);
 
     if (nextStart != _lastHapticMinute) {
@@ -167,6 +237,7 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Future<void> _endDrag(TimeBlock block) async {
+    final previousStart = block.startMinutes;
     final nextStart = _previewStartMinutes;
     setState(() {
       _activeBlockId = null;
@@ -174,17 +245,34 @@ class _TimelineViewState extends State<TimelineView> {
       _previewStartMinutes = null;
       _previewDurationMinutes = null;
     });
-    if (nextStart == null || nextStart == block.startMinutes) return;
+    if (nextStart == null || nextStart == previousStart) return;
     HapticFeedback.lightImpact();
 
-    await widget.store.updateTimeBlock(block.copyWith(startMinutes: nextStart));
+    final updated = block.copyWith(startMinutes: nextStart);
+    await widget.store.updateTimeBlock(updated);
     if (!mounted) return;
+    final overlaps = widget.store.findOverlapsForCandidate(
+      date: widget.selectedDate,
+      startMinutes: updated.startMinutes,
+      durationMinutes: updated.durationMinutes,
+      excludeId: updated.id,
+    );
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        duration: const Duration(milliseconds: 1900),
+        duration: const Duration(milliseconds: 2800),
         content: Text(
-          'Moved "${block.title}" to ${TimeBlock.formatMinutes(nextStart)}',
+          overlaps.isEmpty
+              ? 'Moved "${block.title}" to ${TimeBlock.formatMinutes(nextStart)}'
+              : 'Moved "${block.title}" to ${TimeBlock.formatMinutes(nextStart)} (overlaps ${overlaps.length})',
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            widget.store.updateTimeBlock(
+              block.copyWith(startMinutes: previousStart),
+            );
+          },
         ),
       ),
     );
@@ -211,19 +299,19 @@ class _TimelineViewState extends State<TimelineView> {
     final maxDur =
         (1440 - _dragOriginStart).clamp(TimeBlock.minDurationMinutes, 1440);
     final rawDur = (_dragOriginDuration + deltaMins).round();
-    final nextDur =
-        TimeBlock.snapTo5(rawDur).clamp(TimeBlock.minDurationMinutes, maxDur);
+    final snappedDur = (((rawDur + 7.5) ~/ 15) * 15).clamp(15, maxDur);
 
-    if (nextDur != _lastHapticMinute) {
+    if (snappedDur != _lastHapticMinute) {
       HapticFeedback.selectionClick();
-      _lastHapticMinute = nextDur;
+      _lastHapticMinute = snappedDur;
     }
     setState(() {
-      _previewDurationMinutes = nextDur;
+      _previewDurationMinutes = snappedDur;
     });
   }
 
   Future<void> _endResize(TimeBlock block) async {
+    final previousDur = block.durationMinutes;
     final nextDur = _previewDurationMinutes;
     setState(() {
       _activeBlockId = null;
@@ -231,16 +319,24 @@ class _TimelineViewState extends State<TimelineView> {
       _previewStartMinutes = null;
       _previewDurationMinutes = null;
     });
-    if (nextDur == null || nextDur == block.durationMinutes) return;
+    if (nextDur == null || nextDur == previousDur) return;
     HapticFeedback.lightImpact();
     await widget.store.updateTimeBlock(block.copyWith(durationMinutes: nextDur));
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        duration: const Duration(milliseconds: 1900),
+        duration: const Duration(milliseconds: 2800),
         content: Text(
           'Resized "${block.title}" to ${TimeBlock.formatDuration(nextDur)}',
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            widget.store.updateTimeBlock(
+              block.copyWith(durationMinutes: previousDur),
+            );
+          },
         ),
       ),
     );
@@ -324,35 +420,61 @@ class _TimelineViewState extends State<TimelineView> {
           ? _previewDurationMinutes!
           : block.durationMinutes;
 
+  _BlockVisualState _visualStateFor({
+    required TimeBlock block,
+    required DateTime selectedDate,
+    required DateTime now,
+    required bool isCompleted,
+    required bool isActiveFocus,
+  }) {
+    // Completed strictly takes precedence over active/now/overdue styling
+    if (isCompleted) return _BlockVisualState.completed;
+    if (isActiveFocus) return _BlockVisualState.activeFocus;
+
+    final selectedDay = _dayOnly(selectedDate);
+    final today = _dayOnly(now);
+    final startMins = _effectiveStart(block);
+    final endMins = startMins + _effectiveDuration(block);
+    final nowMins = now.hour * 60 + now.minute;
+
+    if (selectedDay.isBefore(today)) {
+      return _BlockVisualState.overdue;
+    }
+    if (selectedDay.isAfter(today)) {
+      return _BlockVisualState.upcoming;
+    }
+    if (nowMins >= startMins && nowMins < endMins) {
+      return _BlockVisualState.now;
+    }
+    if (endMins <= nowMins) {
+      return _BlockVisualState.overdue;
+    }
+    return _BlockVisualState.upcoming;
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
     final date = widget.selectedDate;
     final blocks = store.timeBlocksForDate(date);
+    final completedCount = store.completedTimeBlockCountForDate(date);
+    final progress = store.timeBlockProgressForDate(date);
     final plannedMins = store.plannedMinutesForDate(date);
-    final freeMins = store.freeMinutesForDate(date);
     final overlappingIds = store.overlappingBlockIdsForDate(date);
     final placedBlocks = _computeLayout(blocks);
+    final freeGaps = store.freeTimeGapsForDate(date, minGapMinutes: 20);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
 
     final isToday = _isViewingToday;
-    final dateLabel = isToday
-        ? 'Today · ${DateFormat('MMM d').format(date)}'
-        : _isSameDay(date, _now.add(const Duration(days: 1)))
-            ? 'Tomorrow · ${DateFormat('MMM d').format(date)}'
-            : _isSameDay(date, _now.subtract(const Duration(days: 1)))
-                ? 'Yesterday · ${DateFormat('MMM d').format(date)}'
-                : DateFormat('EEE, MMM d').format(date);
-
-    final nowMinutes = _now.hour * 60 + _now.minute;
-    final nowTop = _timelineTopPad + (nowMinutes / 60.0) * _hourHeight;
     final gridHeight = _hourHeight * 24 + _timelineTopPad + _timelineBottomPad;
+    final monthTitle = DateFormat('MMMM yyyy').format(date);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Timeline heading + Date navigation + Summary cards + Add button
+        // Compact Premium Timeline Header
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+          padding: const EdgeInsets.fromLTRB(20, 4, 16, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -360,282 +482,428 @@ class _TimelineViewState extends State<TimelineView> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: Text(
-                      'Your Timeline',
-                      style: VesperText.serif(
-                        size: 30,
-                        letterSpacing: -0.4,
-                        height: 1.05,
-                      ),
-                    ),
-                  ),
-                  if (!isToday)
-                    TextButton(
-                      onPressed: _jumpToToday,
-                      style: TextButton.styleFrom(
-                        foregroundColor: VesperColors.amberLight,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        'Today',
-                        style: VesperText.sans(
-                          size: 12,
-                          weight: FontWeight.w600,
-                          color: VesperColors.amberLight,
+                    child: AnimatedSwitcher(
+                      duration: reducedMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      child: Align(
+                        key: ValueKey(monthTitle),
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          monthTitle,
+                          style: VesperText.serif(
+                            size: 27,
+                            letterSpacing: -0.35,
+                            height: 1.08,
+                          ),
                         ),
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // Date Navigation Pill
-              Row(
-                children: [
-                  _NavArrowButton(
-                    icon: Icons.chevron_left_rounded,
-                    tooltip: 'Previous day',
-                    onTap: () => _shiftDay(-1),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Material(
-                      color: VesperColors.surfaceElevated,
-                      borderRadius: BorderRadius.circular(13),
+                  if (!isToday) ...[
+                    Material(
+                      color: VesperColors.amberSoft,
+                      borderRadius: BorderRadius.circular(10),
                       child: InkWell(
-                        onTap: _pickDate,
-                        borderRadius: BorderRadius.circular(13),
+                        onTap: _jumpToToday,
+                        borderRadius: BorderRadius.circular(10),
                         child: Container(
-                          height: 38,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(13),
-                            border: Border.all(color: VesperColors.hairline),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.calendar_today_rounded,
-                                size: 14,
-                                color: VesperColors.amber,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                dateLabel,
-                                style: VesperText.sans(
-                                  size: 13,
-                                  weight: FontWeight.w600,
-                                  color: VesperColors.textPrimary,
-                                ),
-                              ),
-                            ],
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: VesperColors.amber.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            'Today',
+                            style: VesperText.sans(
+                              size: 11.5,
+                              weight: FontWeight.w600,
+                              color: VesperColors.amberLight,
+                            ),
                           ),
                         ),
                       ),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  _CompactHeaderButton(
+                    icon: Icons.calendar_today_rounded,
+                    tooltip: 'Pick date',
+                    onTap: _pickDate,
                   ),
-                  const SizedBox(width: 8),
-                  _NavArrowButton(
-                    icon: Icons.chevron_right_rounded,
-                    tooltip: 'Next day',
-                    onTap: () => _shiftDay(1),
+                  const SizedBox(width: 6),
+                  _CompactHeaderButton(
+                    icon: Icons.add_rounded,
+                    tooltip: 'Add time block',
+                    accent: true,
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      showTimeBlockEditorSheet(
+                        context: context,
+                        store: store,
+                        selectedDate: date,
+                        onStartFocus: widget.onStartFocus,
+                      );
+                    },
                   ),
                 ],
               ),
               const SizedBox(height: 12),
 
-              // Two compact summary cards: Planned Time & Free Time
-              Row(
-                children: [
-                  Expanded(
-                    child: _SummaryMetricCard(
-                      label: 'PLANNED TIME',
-                      value: TimeBlock.formatDuration(plannedMins),
-                      subtitle: '${blocks.length} block${blocks.length == 1 ? '' : 's'}',
-                      accent: VesperColors.amber,
-                      icon: Icons.view_timeline_outlined,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _SummaryMetricCard(
-                      label: 'FREE TIME',
-                      value: TimeBlock.formatDuration(freeMins),
-                      subtitle: overlappingIds.isNotEmpty
-                          ? '${overlappingIds.length} overlap'
-                          : 'Available',
-                      accent: overlappingIds.isNotEmpty
-                          ? VesperColors.terracotta
-                          : VesperColors.sage,
-                      icon: overlappingIds.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : Icons.hourglass_empty_rounded,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // Prominent Add Time Block button
+              // Horizontally swipeable weekly date selector
               SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    HapticFeedback.mediumImpact();
-                    showTimeBlockEditorSheet(
-                      context: context,
-                      store: store,
-                      selectedDate: date,
-                      onStartFocus: widget.onStartFocus,
+                height: 62,
+                child: PageView.builder(
+                  controller: _weekPageCtrl,
+                  onPageChanged: (page) {
+                    final monday = _mondayForPage(page);
+                    final offset = widget.selectedDate.weekday - 1;
+                    final nextDate = monday.add(Duration(days: offset));
+                    if (!_isSameDay(nextDate, widget.selectedDate)) {
+                      HapticFeedback.selectionClick();
+                      widget.onSelectedDateChanged(nextDate);
+                    }
+                  },
+                  itemBuilder: (context, page) {
+                    final monday = _mondayForPage(page);
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: List.generate(7, (i) {
+                        final day = monday.add(Duration(days: i));
+                        final selected = _isSameDay(day, date);
+                        final dayIsToday = _isSameDay(day, _now);
+                        final hasBlocks =
+                            store.timeBlocksForDate(day).isNotEmpty;
+                        return Expanded(
+                          child: _WeekDayChip(
+                            date: day,
+                            selected: selected,
+                            isToday: dayIsToday,
+                            hasActivity: hasBlocks,
+                            reducedMotion: reducedMotion,
+                            onTap: () {
+                              if (!selected) {
+                                HapticFeedback.selectionClick();
+                                widget.onSelectedDateChanged(day);
+                              }
+                            },
+                          ),
+                        );
+                      }),
                     );
                   },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: VesperColors.amber,
-                    foregroundColor: VesperColors.oled,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  icon: const Icon(Icons.add_rounded, size: 19),
-                  label: Text(
-                    'Add Time Block',
-                    style: VesperText.sans(
-                      size: 13.5,
-                      weight: FontWeight.w700,
-                      color: VesperColors.oled,
-                    ),
-                  ),
                 ),
               ),
+
+              // Minimal Dynamic Daily Progress Section
+              if (blocks.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _DailyProgressStrip(
+                  completedCount: completedCount,
+                  totalCount: blocks.length,
+                  plannedMinutes: plannedMins,
+                  overlapCount: overlappingIds.length,
+                  progress: progress,
+                  reducedMotion: reducedMotion,
+                ),
+              ],
             ],
           ),
         ),
 
         const Divider(color: VesperColors.divider, height: 1),
 
-        // Scrollable 24-hour timeline grid
+        // Scrollable chronological timeline grid
         Expanded(
-          child: SingleChildScrollView(
-            controller: _scrollCtrl,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final trackWidth =
-                    math.max(120.0, constraints.maxWidth - _gutterWidth - 16);
+          child: Stack(
+            children: [
+              SingleChildScrollView(
+                controller: _scrollCtrl,
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final trackWidth = math.max(
+                      120.0,
+                      constraints.maxWidth - _gutterWidth - 14,
+                    );
 
-                return SizedBox(
-                  height: gridHeight,
-                  width: constraints.maxWidth,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // Empty-slot tap detector + dashed horizontal hour separators
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTapUp: (details) =>
-                              _onTapEmptySlot(details.localPosition.dy),
-                          child: CustomPaint(
-                            painter: _TimelineGridPainter(
-                              hourHeight: _hourHeight,
-                              gutterWidth: _gutterWidth,
-                              topPadding: _timelineTopPad,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // Hourly labels on the left
-                      for (var hour = 0; hour <= 23; hour++)
-                        Positioned(
-                          left: 0,
-                          top: _timelineTopPad + hour * _hourHeight - 7,
-                          width: _gutterWidth - 8,
-                          child: Text(
-                            TimeBlock.formatHourLabel(hour),
-                            textAlign: TextAlign.right,
-                            style: VesperText.mono(
-                              size: 10.5,
-                              color: isToday && hour == _now.hour
-                                  ? VesperColors.amberLight
-                                  : VesperColors.textTertiary,
-                            ),
-                          ),
-                        ),
-
-                      // Positioned time blocks
-                      for (final placed in placedBlocks)
-                        _buildBlockCard(
-                          context: context,
-                          placed: placed,
-                          trackWidth: trackWidth,
-                          isOverlapping:
-                              overlappingIds.contains(placed.block.id),
-                        ),
-
-                      // Real-time current-time horizontal indicator
-                      if (isToday)
-                        Positioned(
-                          left: _gutterWidth - 4,
-                          right: 12,
-                          top: nowTop - 8,
-                          child: IgnorePointer(
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: VesperColors.amber,
+                    return SizedBox(
+                      height: gridHeight,
+                      width: constraints.maxWidth,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // Empty-slot tap detector + refined chronological grid
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTapUp: (details) =>
+                                  _onTapEmptySlot(details.localPosition.dy),
+                              child: ValueListenableBuilder<DateTime>(
+                                valueListenable: _nowNotifier,
+                                builder: (_, now, _) => CustomPaint(
+                                  painter: _TimelineGridPainter(
+                                    hourHeight: _hourHeight,
+                                    gutterWidth: _gutterWidth,
+                                    topPadding: _timelineTopPad,
+                                    highlightHour: isToday ? now.hour : -1,
                                   ),
                                 ),
-                                Expanded(
-                                  child: Container(
-                                    height: 1.6,
-                                    color: VesperColors.amber,
+                              ),
+                            ),
+                          ),
+
+                          // Hourly labels on the left
+                          for (var hour = 0; hour <= 23; hour++)
+                            Positioned(
+                              left: 0,
+                              top: _timelineTopPad + hour * _hourHeight - 7,
+                              width: _gutterWidth - 16,
+                              child: ValueListenableBuilder<DateTime>(
+                                valueListenable: _nowNotifier,
+                                builder: (_, now, _) => Text(
+                                  TimeBlock.formatHourLabel(hour),
+                                  textAlign: TextAlign.right,
+                                  style: VesperText.mono(
+                                    size: 10,
+                                    weight: isToday && hour == now.hour
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: isToday && hour == now.hour
+                                        ? VesperColors.amberLight
+                                        : VesperColors.textTertiary,
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: VesperColors.amber,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    DateFormat('h:mm').format(_now),
-                                    style: VesperText.mono(
-                                      size: 9.5,
-                                      weight: FontWeight.w600,
-                                      color: VesperColors.oled,
+                              ),
+                            ),
+
+                          // Intelligent free-time gap cards between scheduled blocks
+                          for (final gap in freeGaps)
+                            _buildFreeTimeGapCard(
+                              gap: gap,
+                              trackWidth: trackWidth,
+                            ),
+
+                          // Positioned time blocks
+                          for (final placed in placedBlocks)
+                            _buildBlockCard(
+                              context: context,
+                              placed: placed,
+                              trackWidth: trackWidth,
+                              isOverlapping:
+                                  overlappingIds.contains(placed.block.id),
+                              reducedMotion: reducedMotion,
+                            ),
+
+                          // Live current-time indicator (only today, isolated rebuilds)
+                          if (isToday)
+                            ValueListenableBuilder<DateTime>(
+                              valueListenable: _nowNotifier,
+                              builder: (_, now, _) {
+                                final nowMinutes = now.hour * 60 + now.minute;
+                                final nowTop = _timelineTopPad +
+                                    (nowMinutes / 60.0) * _hourHeight;
+                                return Positioned(
+                                  left: 6,
+                                  right: 12,
+                                  top: nowTop - 9,
+                                  child: IgnorePointer(
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: VesperColors.amber,
+                                            borderRadius:
+                                                BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            DateFormat('HH:mm').format(now),
+                                            style: VesperText.mono(
+                                              size: 9,
+                                              weight: FontWeight.w700,
+                                              color: const Color(0xFF171B10),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: VesperColors.amber,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: VesperColors.amber
+                                                    .withValues(alpha: 0.45),
+                                                blurRadius: 8,
+                                                spreadRadius: 1,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Container(
+                                            height: 1.5,
+                                            color: VesperColors.amber,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ),
-                              ],
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // Subtle Vesper Mascot empty state when day has zero scheduled blocks
+              if (blocks.isEmpty)
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(32, 0, 32, 92),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 26,
+                    ),
+                    decoration: BoxDecoration(
+                      color: VesperColors.surfaceBase.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: VesperColors.hairlineStrong),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const VesperMascot(size: 56),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Your day is wide open.',
+                          textAlign: TextAlign.center,
+                          style: VesperText.serif(size: 24, height: 1.1),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Add a time block to start planning.',
+                          textAlign: TextAlign.center,
+                          style: VesperText.sans(
+                            size: 13,
+                            color: VesperColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          height: 42,
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              HapticFeedback.mediumImpact();
+                              showTimeBlockEditorSheet(
+                                context: context,
+                                store: store,
+                                selectedDate: date,
+                                onStartFocus: widget.onStartFocus,
+                              );
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: VesperColors.amber,
+                              foregroundColor: const Color(0xFF171B10),
+                              elevation: 0,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                            ),
+                            icon: const Icon(Icons.add_rounded, size: 17),
+                            label: Text(
+                              'Add Time Block',
+                              style: VesperText.sans(
+                                size: 13,
+                                weight: FontWeight.w700,
+                                color: const Color(0xFF171B10),
+                              ),
                             ),
                           ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
+                ),
+            ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildFreeTimeGapCard({
+    required FreeTimeGap gap,
+    required double trackWidth,
+  }) {
+    final top = _timelineTopPad + (gap.startMinutes / 60.0) * _hourHeight + 2;
+    final rawHeight = (gap.durationMinutes / 60.0) * _hourHeight - 4;
+    final height = math.max(rawHeight, 24.0);
+    final isCompact = height < 44;
+
+    return Positioned(
+      top: top,
+      left: _gutterWidth,
+      width: trackWidth,
+      height: height,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _openAddForGap(gap),
+          borderRadius: BorderRadius.circular(12),
+          child: CustomPaint(
+            painter: const _DashedBorderPainter(
+              color: VesperColors.hairlineStrong,
+              radius: 12,
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: isCompact ? 2 : 8,
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.add_rounded,
+                    size: 14,
+                    color: VesperColors.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      gap.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: VesperText.mono(
+                        size: 10.5,
+                        color: VesperColors.textTertiary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -644,151 +912,192 @@ class _TimelineViewState extends State<TimelineView> {
     required _PlacedBlock placed,
     required double trackWidth,
     required bool isOverlapping,
+    required bool reducedMotion,
   }) {
     final block = placed.block;
     final category = widget.store.categoryById(block.categoryId);
     final accent = category.color;
-    final isActive = _activeBlockId == block.id;
+    final isDragging = _activeBlockId == block.id;
     final isCompleted = block.isCompletedOn(widget.selectedDate);
+    final isActiveFocus =
+        !isCompleted && widget.store.activeFocusBlockId == block.id;
     final startMins = _effectiveStart(block);
     final durMins = _effectiveDuration(block);
 
     final top = _timelineTopPad + (startMins / 60.0) * _hourHeight;
     final rawHeight = (durMins / 60.0) * _hourHeight - 3;
-    final height = math.max(rawHeight, 22.0);
-    final gap = placed.laneCount > 1 ? 5.0 : 0.0;
+    final height = math.max(rawHeight, 26.0);
+    final gap = placed.laneCount > 1 ? 6.0 : 0.0;
     final laneWidth =
         (trackWidth - gap * (placed.laneCount - 1)) / placed.laneCount;
     final left = _gutterWidth + placed.lane * (laneWidth + gap);
 
-    final isCompact = height < 46;
-    final isTiny = height < 30;
+    final isCompact = height < 52;
+    final isTiny = height < 32;
     final linkedTask = widget.store.taskById(block.taskId);
 
     return AnimatedPositioned(
-      duration: isActive
+      duration: isDragging || reducedMotion
           ? Duration.zero
           : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
       top: top,
       left: left,
-      width: math.max(48.0, laneWidth),
+      width: math.max(54.0, laneWidth),
       height: height,
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          showTimeBlockEditorSheet(
-            context: context,
-            store: widget.store,
+      child: ValueListenableBuilder<DateTime>(
+        valueListenable: _nowNotifier,
+        builder: (_, now, _) {
+          final visualState = _visualStateFor(
+            block: block,
             selectedDate: widget.selectedDate,
-            existingBlock: block,
-            onStartFocus: widget.onStartFocus,
+            now: now,
+            isCompleted: isCompleted,
+            isActiveFocus: isActiveFocus,
           );
-        },
-        onLongPressStart: (details) => _beginDrag(block, details),
-        onLongPressMoveUpdate: _updateDrag,
-        onLongPressEnd: (_) => _endDrag(block),
-        child: Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: isCompleted
-                ? VesperColors.surfaceBase
-                : Color.alphaBlend(
-                    accent.withValues(alpha: isActive ? 0.24 : 0.14),
-                    VesperColors.surfaceElevated,
-                  ),
-            borderRadius: BorderRadius.circular(isTiny ? 8 : 13),
-            border: Border.all(
-              color: isActive
-                  ? VesperColors.amberLight.withValues(alpha: 0.75)
-                  : isOverlapping
-                      ? VesperColors.terracotta.withValues(alpha: 0.65)
-                      : accent.withValues(alpha: isCompleted ? 0.22 : 0.32),
-              width: isActive ? 1.4 : 1.0,
-            ),
-            boxShadow: isActive
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.6),
-                      blurRadius: 16,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Stack(
-            children: [
-              // Vertical category accent bar
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: 4,
-                child: ColoredBox(
-                  color: isCompleted
-                      ? accent.withValues(alpha: 0.35)
-                      : accent,
-                ),
-              ),
 
-              // Main content
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  10,
-                  isTiny ? 2 : (isCompact ? 4 : 7),
-                  8,
-                  isTiny ? 2 : 7,
+          final Color bgColor;
+          final Color borderColor;
+          final double borderWidth;
+          final Color leftBarColor;
+
+          switch (visualState) {
+            case _BlockVisualState.completed:
+              bgColor = VesperColors.surfaceBase;
+              borderColor = VesperColors.hairline;
+              borderWidth = 1.0;
+              leftBarColor = VesperColors.amber.withValues(alpha: 0.35);
+            case _BlockVisualState.activeFocus:
+              bgColor = Color.alphaBlend(
+                VesperColors.amber.withValues(alpha: 0.11),
+                VesperColors.surfaceElevated,
+              );
+              borderColor = VesperColors.amber.withValues(alpha: 0.78);
+              borderWidth = 1.4;
+              leftBarColor = VesperColors.amber;
+            case _BlockVisualState.now:
+              bgColor = Color.alphaBlend(
+                VesperColors.amber.withValues(alpha: 0.065),
+                VesperColors.surfaceElevated,
+              );
+              borderColor = VesperColors.amber.withValues(alpha: 0.48);
+              borderWidth = 1.2;
+              leftBarColor = VesperColors.amber;
+            case _BlockVisualState.overdue:
+              bgColor = VesperColors.surfaceElevated;
+              borderColor = isOverlapping
+                  ? VesperColors.terracotta.withValues(alpha: 0.55)
+                  : VesperColors.terracotta.withValues(alpha: 0.28);
+              borderWidth = 1.0;
+              leftBarColor = VesperColors.terracotta.withValues(alpha: 0.8);
+            case _BlockVisualState.upcoming:
+              bgColor = VesperColors.surfaceElevated;
+              borderColor = isOverlapping
+                  ? VesperColors.terracotta.withValues(alpha: 0.55)
+                  : VesperColors.hairlineStrong;
+              borderWidth = 1.0;
+              leftBarColor = accent;
+          }
+
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              showTimeBlockEditorSheet(
+                context: context,
+                store: widget.store,
+                selectedDate: widget.selectedDate,
+                existingBlock: block,
+                onStartFocus: widget.onStartFocus,
+              );
+            },
+            onLongPressStart: (details) => _beginDrag(block, details),
+            onLongPressMoveUpdate: _updateDrag,
+            onLongPressEnd: (_) => _endDrag(block),
+            child: AnimatedContainer(
+              duration: isDragging || reducedMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(isTiny ? 9 : 14),
+                border: Border.all(
+                  color: isDragging
+                      ? VesperColors.amberLight.withValues(alpha: 0.85)
+                      : borderColor,
+                  width: isDragging ? 1.5 : borderWidth,
                 ),
-                child: Row(
-                  crossAxisAlignment: isCompact
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  children: [
-                    // Text stack
-                    Expanded(
-                      child: isTiny
-                          ? Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    block.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: VesperText.sans(
-                                      size: 11,
-                                      weight: FontWeight.w600,
-                                      color: isCompleted
-                                          ? VesperColors.textTertiary
-                                          : VesperColors.textPrimary,
-                                      decoration: isCompleted
-                                          ? TextDecoration.lineThrough
-                                          : null,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  TimeBlock.formatMinutes(startMins),
-                                  style: VesperText.mono(
-                                    size: 9.5,
-                                    color: VesperColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
+                boxShadow: isDragging
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Stack(
+                children: [
+                  // Subtle vertical state/category rail
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: 3.5,
+                    child: ColoredBox(color: leftBarColor),
+                  ),
+
+                  // Main card content
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      isTiny ? 2 : (isCompact ? 5 : 8),
+                      6,
+                      isTiny ? 2 : 7,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: isCompact
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        if (!isTiny && laneWidth >= 170) ...[
+                          Container(
+                            width: 24,
+                            height: 24,
+                            margin: EdgeInsets.only(
+                              top: isCompact ? 0 : 1,
+                              right: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isCompleted
+                                  ? VesperColors.surfaceRaised
+                                  : accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              category.icon,
+                              size: 13.5,
+                              color: isCompleted
+                                  ? VesperColors.textTertiary
+                                  : accent,
+                            ),
+                          ),
+                        ],
+
+                        // Title, time range, status pill & metadata
+                        Expanded(
+                          child: isTiny
+                              ? Row(
                                   children: [
                                     Expanded(
                                       child: Text(
                                         block.title,
-                                        maxLines: height > 90 ? 2 : 1,
+                                        maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: VesperText.sans(
-                                          size: isCompact ? 12 : 13.5,
+                                          size: 11,
                                           weight: FontWeight.w600,
                                           color: isCompleted
                                               ? VesperColors.textTertiary
@@ -796,155 +1105,215 @@ class _TimelineViewState extends State<TimelineView> {
                                           decoration: isCompleted
                                               ? TextDecoration.lineThrough
                                               : null,
-                                          height: 1.2,
+                                          decorationColor:
+                                              VesperColors.textTertiary,
                                         ),
                                       ),
                                     ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      TimeBlock.formatMinutes(startMins),
+                                      style: VesperText.mono(
+                                        size: 9.5,
+                                        color: VesperColors.textSecondary,
+                                      ),
+                                    ),
                                   ],
-                                ),
-                                const SizedBox(height: 2),
-                                Row(
+                                )
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Flexible(
-                                      child: Text(
-                                        isActive
-                                            ? '${TimeBlock.formatMinutes(startMins)} – ${TimeBlock.formatMinutes((startMins + durMins).clamp(0, 1440))} · ${TimeBlock.formatDuration(durMins)}'
-                                            : '${TimeBlock.formatMinutes(startMins)} – ${TimeBlock.formatMinutes((startMins + durMins).clamp(0, 1440))}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: VesperText.mono(
-                                          size: 10,
-                                          color: isActive
-                                              ? VesperColors.amberLight
-                                              : isOverlapping
-                                                  ? VesperColors.terracotta
-                                                  : VesperColors.textSecondary,
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            block.title,
+                                            maxLines: height > 98 ? 2 : 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: VesperText.sans(
+                                              size: isCompact ? 12.2 : 13.5,
+                                              weight: FontWeight.w600,
+                                              color: isCompleted
+                                                  ? VesperColors.textTertiary
+                                                  : VesperColors.textPrimary,
+                                              decoration: isCompleted
+                                                  ? TextDecoration.lineThrough
+                                                  : null,
+                                              decorationColor:
+                                                  VesperColors.textTertiary,
+                                              height: 1.18,
+                                            ),
+                                          ),
                                         ),
-                                      ),
+                                        if (visualState ==
+                                            _BlockVisualState.activeFocus)
+                                          const _StatusPill(
+                                            label: 'FOCUSING',
+                                            color: VesperColors.amber,
+                                          )
+                                        else if (visualState ==
+                                            _BlockVisualState.now)
+                                          const _StatusPill(
+                                            label: 'NOW',
+                                            color: VesperColors.amber,
+                                          )
+                                        else if (visualState ==
+                                            _BlockVisualState.overdue)
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            margin:
+                                                const EdgeInsets.only(left: 5),
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: VesperColors.terracotta,
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                    if (block.recurrence !=
-                                        RecurrenceRule.none) ...[
-                                      const SizedBox(width: 5),
-                                      const Icon(
-                                        Icons.repeat_rounded,
-                                        size: 11,
-                                        color: VesperColors.textTertiary,
-                                      ),
-                                    ],
-                                    if (block.reminderMinutesBefore != null) ...[
-                                      const SizedBox(width: 4),
-                                      const Icon(
-                                        Icons.notifications_none_rounded,
-                                        size: 11,
-                                        color: VesperColors.textTertiary,
-                                      ),
-                                    ],
-                                    if (linkedTask != null) ...[
-                                      const SizedBox(width: 4),
-                                      const Icon(
-                                        Icons.link_rounded,
-                                        size: 11.5,
-                                        color: VesperColors.amberMuted,
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            isDragging || height >= 54
+                                                ? '${TimeBlock.formatMinutes(startMins)} – ${TimeBlock.formatMinutes((startMins + durMins).clamp(0, 1440))} · ${TimeBlock.formatDuration(durMins)}'
+                                                : '${TimeBlock.formatMinutes(startMins)} – ${TimeBlock.formatMinutes((startMins + durMins).clamp(0, 1440))}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: VesperText.mono(
+                                              size: 9.8,
+                                              color: isDragging
+                                                  ? VesperColors.amberLight
+                                                  : isOverlapping
+                                                      ? VesperColors.terracotta
+                                                      : VesperColors
+                                                          .textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        if (block.recurrence !=
+                                            RecurrenceRule.none) ...[
+                                          const SizedBox(width: 4),
+                                          const Icon(
+                                            Icons.repeat_rounded,
+                                            size: 11,
+                                            color: VesperColors.textTertiary,
+                                          ),
+                                        ],
+                                        if (block.reminderMinutesBefore !=
+                                            null) ...[
+                                          const SizedBox(width: 3),
+                                          const Icon(
+                                            Icons.notifications_none_rounded,
+                                            size: 11,
+                                            color: VesperColors.textTertiary,
+                                          ),
+                                        ],
+                                        if (linkedTask != null) ...[
+                                          const SizedBox(width: 3),
+                                          const Icon(
+                                            Icons.link_rounded,
+                                            size: 11.5,
+                                            color: VesperColors.amberMuted,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    if (height > 96 &&
+                                        block.notes.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        block.notes,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: VesperText.sans(
+                                          size: 11.5,
+                                          color: VesperColors.textTertiary,
+                                          height: 1.25,
+                                        ),
                                       ),
                                     ],
                                   ],
                                 ),
-                                if (height > 92 && block.notes.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    block.notes,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: VesperText.sans(
-                                      size: 11.5,
-                                      color: VesperColors.textTertiary,
-                                      height: 1.25,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                    ),
+                        ),
 
-                    // Right quick actions
-                    if (!isTiny) ...[
-                      const SizedBox(width: 4),
-                      if (!isCompleted && !isCompact)
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            widget.onStartFocus(block);
-                          },
-                          behavior: HitTestBehavior.opaque,
-                          child: const Padding(
-                            padding: EdgeInsets.all(3),
-                            child: Icon(
-                              Icons.play_arrow_rounded,
-                              size: 17,
-                              color: VesperColors.amberLight,
+                        // Compact Focus button & existing VesperCheckbox
+                        if (!isTiny) ...[
+                          if (!isCompleted && !isCompact)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                widget.onStartFocus(block);
+                              },
+                              behavior: HitTestBehavior.opaque,
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Icon(
+                                  isActiveFocus
+                                      ? Icons.graphic_eq_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 17,
+                                  color: VesperColors.amberLight,
+                                ),
+                              ),
                             ),
+                          VesperCheckbox(
+                            checked: isCompleted,
+                            size: isCompact ? 18 : 20,
+                            ringColor: visualState == _BlockVisualState.overdue
+                                ? VesperColors.terracotta
+                                : VesperColors.hairlineStrong,
+                            onChanged: () {
+                              widget.store.toggleTimeBlockCompleted(
+                                block.id,
+                                widget.selectedDate,
+                              );
+                            },
                           ),
-                        ),
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          widget.store.toggleTimeBlockCompleted(
-                            block.id,
-                            widget.selectedDate,
-                          );
-                        },
-                        behavior: HitTestBehavior.opaque,
-                        child: Padding(
-                          padding: const EdgeInsets.all(3),
-                          child: Icon(
-                            isCompleted
-                                ? Icons.check_circle_rounded
-                                : Icons.radio_button_unchecked_rounded,
-                            size: 16,
-                            color: isCompleted
-                                ? VesperColors.amber
-                                : accent.withValues(alpha: 0.75),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              // Bottom resize handle
-              if (!isTiny)
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 0,
-                  height: 12,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onVerticalDragStart: (d) => _beginResize(block, d),
-                    onVerticalDragUpdate: _updateResize,
-                    onVerticalDragEnd: (_) => _endResize(block),
-                    child: Center(
-                      child: Container(
-                        width: 28,
-                        height: 2.6,
-                        decoration: BoxDecoration(
-                          color: isActive && _isResizing
-                              ? VesperColors.amberLight
-                              : accent.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
+                        ],
+                      ],
                     ),
                   ),
-                ),
-            ],
-          ),
-        ),
+
+                  // Bottom resize handle (15-min snap)
+                  if (!isTiny)
+                    Positioned(
+                      left: 18,
+                      right: 18,
+                      bottom: 0,
+                      height: 12,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onVerticalDragStart: (d) => _beginResize(block, d),
+                        onVerticalDragUpdate: _updateResize,
+                        onVerticalDragEnd: (_) => _endResize(block),
+                        child: Center(
+                          child: Container(
+                            width: 28,
+                            height: 2.5,
+                            decoration: BoxDecoration(
+                              color: isDragging && _isResizing
+                                  ? VesperColors.amberLight
+                                  : VesperColors.hairlineStrong,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
 }
+
+enum _BlockVisualState { completed, activeFocus, now, overdue, upcoming }
 
 class _PlacedBlock {
   const _PlacedBlock({
@@ -958,142 +1327,159 @@ class _PlacedBlock {
   final int laneCount;
 }
 
-class _TimelineGridPainter extends CustomPainter {
-  const _TimelineGridPainter({
-    required this.hourHeight,
-    required this.gutterWidth,
-    required this.topPadding,
-  });
-
-  final double hourHeight;
-  final double gutterWidth;
-  final double topPadding;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final hourPaint = Paint()
-      ..color = VesperColors.hairlineStrong.withValues(alpha: 0.72)
-      ..strokeWidth = 0.8;
-
-    final halfHourPaint = Paint()
-      ..color = VesperColors.hairline.withValues(alpha: 0.55)
-      ..strokeWidth = 0.6;
-
-    final startX = gutterWidth;
-    final endX = size.width - 12;
-
-    for (var hour = 0; hour <= 24; hour++) {
-      final y = topPadding + hour * hourHeight;
-      _drawDashedLine(canvas, startX, endX, y, hourPaint, dash: 4, gap: 4);
-
-      if (hour < 24) {
-        final halfY = y + hourHeight / 2;
-        _drawDashedLine(
-          canvas,
-          startX,
-          endX,
-          halfY,
-          halfHourPaint,
-          dash: 2,
-          gap: 6,
-        );
-      }
-    }
-  }
-
-  void _drawDashedLine(
-    Canvas canvas,
-    double startX,
-    double endX,
-    double y,
-    Paint paint, {
-    required double dash,
-    required double gap,
-  }) {
-    var x = startX;
-    while (x < endX) {
-      final x2 = math.min(x + dash, endX);
-      canvas.drawLine(Offset(x, y), Offset(x2, y), paint);
-      x += dash + gap;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TimelineGridPainter oldDelegate) =>
-      oldDelegate.hourHeight != hourHeight ||
-      oldDelegate.gutterWidth != gutterWidth ||
-      oldDelegate.topPadding != topPadding;
-}
-
-class _SummaryMetricCard extends StatelessWidget {
-  const _SummaryMetricCard({
-    required this.label,
-    required this.value,
-    required this.subtitle,
-    required this.accent,
-    required this.icon,
-  });
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.label, required this.color});
 
   final String label;
-  final String value;
-  final String subtitle;
-  final Color accent;
-  final IconData icon;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: VesperColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: VesperColors.hairline),
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.42), width: 0.8),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
+      child: Text(
+        label,
+        style: VesperText.label(
+          size: 8,
+          letterSpacing: 0.9,
+          color: VesperColors.amberLight,
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactHeaderButton extends StatelessWidget {
+  const _CompactHeaderButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.accent = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: accent ? VesperColors.amber : VesperColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(11),
+          child: Container(
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(11),
+              border: accent ? null : Border.all(color: VesperColors.hairline),
             ),
-            child: Icon(icon, size: 16, color: accent),
+            child: Icon(
+              icon,
+              size: accent ? 19 : 16,
+              color: accent
+                  ? const Color(0xFF171B10)
+                  : VesperColors.textSecondary,
+            ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
+        ),
+      ),
+    );
+  }
+}
+
+class _WeekDayChip extends StatelessWidget {
+  const _WeekDayChip({
+    required this.date,
+    required this.selected,
+    required this.isToday,
+    required this.hasActivity,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  final DateTime date;
+  final bool selected;
+  final bool isToday;
+  final bool hasActivity;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dayLetter = DateFormat('E').format(date).substring(0, 1);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          AnimatedContainer(
+            duration: reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 38,
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            decoration: BoxDecoration(
+              color: selected
+                  ? VesperColors.amber
+                  : isToday
+                      ? VesperColors.surfaceElevated
+                      : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              border: !selected && isToday
+                  ? Border.all(color: VesperColors.amber.withValues(alpha: 0.35))
+                  : null,
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  dayLetter,
                   style: VesperText.label(
-                    size: 9.2,
-                    letterSpacing: 1.0,
-                    color: VesperColors.textTertiary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: VesperText.mono(
-                    size: 16,
-                    weight: FontWeight.w600,
-                    color: VesperColors.textPrimary,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: VesperText.sans(
-                    size: 10.5,
-                    color: accent == VesperColors.terracotta
-                        ? VesperColors.terracotta
+                    size: 9.5,
+                    letterSpacing: 0.4,
+                    color: selected
+                        ? const Color(0xFF171B10)
                         : VesperColors.textTertiary,
                   ),
                 ),
+                const SizedBox(height: 3),
+                Text(
+                  '${date.day}',
+                  style: VesperText.mono(
+                    size: 13.5,
+                    weight: selected || isToday
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: selected
+                        ? const Color(0xFF171B10)
+                        : VesperColors.textPrimary,
+                  ),
+                ),
               ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Container(
+            width: 4,
+            height: 4,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: hasActivity
+                  ? (selected ? VesperColors.amberLight : VesperColors.amber)
+                  : Colors.transparent,
             ),
           ),
         ],
@@ -1102,42 +1488,182 @@ class _SummaryMetricCard extends StatelessWidget {
   }
 }
 
-class _NavArrowButton extends StatelessWidget {
-  const _NavArrowButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
+class _DailyProgressStrip extends StatelessWidget {
+  const _DailyProgressStrip({
+    required this.completedCount,
+    required this.totalCount,
+    required this.plannedMinutes,
+    required this.overlapCount,
+    required this.progress,
+    required this.reducedMotion,
   });
 
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
+  final int completedCount;
+  final int totalCount;
+  final int plannedMinutes;
+  final int overlapCount;
+  final double progress;
+  final bool reducedMotion;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: VesperColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: VesperColors.hairline),
+    final pct = (progress * 100).round();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              '$completedCount/$totalCount completed',
+              style: VesperText.sans(
+                size: 11.5,
+                weight: FontWeight.w600,
+                color: VesperColors.textSecondary,
+              ),
             ),
-            child: Icon(
-              icon,
-              size: 20,
-              color: VesperColors.textSecondary,
+            Text(
+              ' · ${TimeBlock.formatDuration(plannedMinutes)} planned',
+              style: VesperText.sans(
+                size: 11.5,
+                color: VesperColors.textTertiary,
+              ),
+            ),
+            if (overlapCount > 0)
+              Text(
+                ' · $overlapCount overlap',
+                style: VesperText.sans(
+                  size: 11,
+                  color: VesperColors.terracotta,
+                ),
+              ),
+            const Spacer(),
+            Text(
+              '$pct%',
+              style: VesperText.mono(
+                size: 11.5,
+                weight: FontWeight.w600,
+                color: VesperColors.amberLight,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: TweenAnimationBuilder<double>(
+            duration: reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+            tween: Tween<double>(begin: 0, end: progress),
+            builder: (_, val, _) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3,
+              backgroundColor: VesperColors.hairlineStrong,
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(VesperColors.amber),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
+}
+
+class _TimelineGridPainter extends CustomPainter {
+  const _TimelineGridPainter({
+    required this.hourHeight,
+    required this.gutterWidth,
+    required this.topPadding,
+    required this.highlightHour,
+  });
+
+  final double hourHeight;
+  final double gutterWidth;
+  final double topPadding;
+  final int highlightHour;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final railX = gutterWidth - 8;
+    final railPaint = Paint()
+      ..color = VesperColors.hairlineStrong.withValues(alpha: 0.65)
+      ..strokeWidth = 1.0;
+
+    final hourLinePaint = Paint()
+      ..color = VesperColors.hairline.withValues(alpha: 0.55)
+      ..strokeWidth = 0.7;
+
+    final nodePaint = Paint()..color = VesperColors.hairlineStrong;
+    final activeNodePaint = Paint()..color = VesperColors.amber;
+
+    final startY = topPadding;
+    final endY = topPadding + 24 * hourHeight;
+
+    // Subtle vertical connecting timeline rail
+    canvas.drawLine(Offset(railX, startY), Offset(railX, endY), railPaint);
+
+    final startX = gutterWidth;
+    final endX = size.width - 12;
+
+    for (var hour = 0; hour <= 24; hour++) {
+      final y = topPadding + hour * hourHeight;
+      canvas.drawLine(Offset(startX, y), Offset(endX, y), hourLinePaint);
+
+      if (hour < 24) {
+        final isActive = hour == highlightHour;
+        canvas.drawCircle(
+          Offset(railX, y),
+          isActive ? 3.2 : 2.1,
+          isActive ? activeNodePaint : nodePaint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelineGridPainter oldDelegate) =>
+      oldDelegate.hourHeight != hourHeight ||
+      oldDelegate.gutterWidth != gutterWidth ||
+      oldDelegate.topPadding != topPadding ||
+      oldDelegate.highlightHour != highlightHour;
+}
+
+class _DashedBorderPainter extends CustomPainter {
+  const _DashedBorderPainter({
+    required this.color,
+    required this.radius,
+  });
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    const dash = 4.0;
+    const gap = 4.0;
+
+    for (final metric in path.computeMetrics()) {
+      var dist = 0.0;
+      while (dist < metric.length) {
+        final next = math.min(dist + dash, metric.length);
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+        dist += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }

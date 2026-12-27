@@ -30,9 +30,11 @@ class VesperStore extends ChangeNotifier {
   int longBreakMinutes = 15;
   int dailyFocusGoalMinutes = 90;
 
-  // Active task linked to Focus screen
+  // Active task & time block linked to Focus screen
   String? _activeFocusTaskId;
   String? get activeFocusTaskId => _activeFocusTaskId;
+  String? _activeFocusBlockId;
+  String? get activeFocusBlockId => _activeFocusBlockId;
 
   bool get initialized => _initialized;
   List<TodoTask> get tasks => List.unmodifiable(_tasks);
@@ -179,6 +181,11 @@ class VesperStore extends ChangeNotifier {
 
   void setActiveFocusTask(String? taskId) {
     _activeFocusTaskId = taskId;
+    notifyListeners();
+  }
+
+  void setActiveFocusBlock(String? blockId) {
+    _activeFocusBlockId = blockId;
     notifyListeners();
   }
 
@@ -566,6 +573,56 @@ class VesperStore extends ChangeNotifier {
     return (1440 - plannedMinutesForDate(date)).clamp(0, 1440);
   }
 
+  int completedTimeBlockCountForDate(DateTime date) {
+    return timeBlocksForDate(date).where((b) => b.isCompletedOn(date)).length;
+  }
+
+  double timeBlockProgressForDate(DateTime date) {
+    final blocks = timeBlocksForDate(date);
+    if (blocks.isEmpty) return 0.0;
+    final done = blocks.where((b) => b.isCompletedOn(date)).length;
+    return (done / blocks.length).clamp(0.0, 1.0);
+  }
+
+  /// Identifies meaningful free-time gaps between scheduled blocks for [date].
+  /// Merges overlapping intervals so gaps are never falsely reported inside
+  /// simultaneous events. Returns an empty list on days with zero blocks.
+  List<FreeTimeGap> freeTimeGapsForDate(
+    DateTime date, {
+    int minGapMinutes = 20,
+    int windowStartMinutes = 360,
+    int windowEndMinutes = 1380,
+  }) {
+    final blocks = timeBlocksForDate(date);
+    if (blocks.isEmpty) return const [];
+
+    final intervals = blocks
+        .map((b) => <int>[b.startMinutes, b.endMinutes])
+        .toList()
+      ..sort((a, b) => a[0].compareTo(b[0]));
+
+    final merged = <List<int>>[];
+    for (final interval in intervals) {
+      if (merged.isEmpty || interval[0] > merged.last[1]) {
+        merged.add(<int>[interval[0], interval[1]]);
+      } else if (interval[1] > merged.last[1]) {
+        merged.last[1] = interval[1];
+      }
+    }
+
+    final gaps = <FreeTimeGap>[];
+    for (var i = 0; i < merged.length - 1; i++) {
+      final gapStart = merged[i][1];
+      final gapEnd = merged[i + 1][0];
+      if (gapEnd - gapStart >= minGapMinutes &&
+          gapEnd > windowStartMinutes &&
+          gapStart < windowEndMinutes) {
+        gaps.add(FreeTimeGap(startMinutes: gapStart, endMinutes: gapEnd));
+      }
+    }
+    return gaps;
+  }
+
   Set<String> overlappingBlockIdsForDate(DateTime date) {
     final blocks = timeBlocksForDate(date);
     final ids = <String>{};
@@ -700,6 +757,9 @@ class VesperStore extends ChangeNotifier {
     final idx = _timeBlocks.indexWhere((b) => b.id == blockId);
     if (idx == -1) return null;
     final removed = _timeBlocks.removeAt(idx);
+    if (_activeFocusBlockId == blockId) {
+      _activeFocusBlockId = null;
+    }
     notifyListeners();
     await _persistTimeBlocks();
     return removed;
@@ -850,5 +910,18 @@ class VesperStore extends ChangeNotifier {
     notifyListeners();
     await _persistHabits();
   }
+}
+
+class FreeTimeGap {
+  const FreeTimeGap({
+    required this.startMinutes,
+    required this.endMinutes,
+  });
+
+  final int startMinutes;
+  final int endMinutes;
+
+  int get durationMinutes => (endMinutes - startMinutes).clamp(0, 1440);
+  String get label => '${TimeBlock.formatDuration(durationMinutes)} free';
 }
 

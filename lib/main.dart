@@ -240,11 +240,13 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   }
 
   void _startFocusOnTask(TodoTask task) {
+    widget.store.setActiveFocusBlock(null);
     widget.store.setActiveFocusTask(task.id);
     setState(() => _tabIndex = 4);
   }
 
   void _startFocusOnBlock(TimeBlock block) {
+    widget.store.setActiveFocusBlock(block.id);
     if (block.taskId != null && widget.store.taskById(block.taskId) != null) {
       widget.store.setActiveFocusTask(block.taskId);
     } else {

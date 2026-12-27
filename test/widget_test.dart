@@ -189,10 +189,54 @@ void main() {
     await tester.tap(find.text('Timeline'));
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Your Timeline'), findsOneWidget);
-    expect(find.text('PLANNED TIME'), findsOneWidget);
-    expect(find.text('FREE TIME'), findsOneWidget);
+    expect(find.text('Your day is wide open.'), findsOneWidget);
+    expect(find.text('Add a time block to start planning.'), findsOneWidget);
     expect(find.text('Add Time Block'), findsOneWidget);
+  });
+
+  test('Timeline free-time gaps merge overlaps and daily progress calculates accurately',
+      () async {
+    final store = VesperStore();
+    await store.init();
+    final day = DateTime(2026, 12, 28);
+
+    // Empty day yields no gap cards and zero progress
+    expect(store.freeTimeGapsForDate(day), isEmpty);
+    expect(store.timeBlockProgressForDate(day), 0.0);
+
+    final b1 = await store.addTimeBlock(
+      title: 'Deep Work',
+      date: day,
+      startMinutes: 9 * 60, // 09:00 - 10:00
+      durationMinutes: 60,
+    );
+    await store.addTimeBlock(
+      title: 'Overlapping Call',
+      date: day,
+      startMinutes: 9 * 60 + 30, // 09:30 - 10:30
+      durationMinutes: 60,
+    );
+    final b3 = await store.addTimeBlock(
+      title: 'Lunch Review',
+      date: day,
+      startMinutes: 11 * 60, // 11:00 - 11:30 (30m free gap 10:30-11:00)
+      durationMinutes: 30,
+    );
+
+    final gaps = store.freeTimeGapsForDate(day, minGapMinutes: 20);
+    expect(gaps.length, 1);
+    expect(gaps.first.startMinutes, 10 * 60 + 30);
+    expect(gaps.first.endMinutes, 11 * 60);
+    expect(gaps.first.label, '30m free');
+
+    await store.toggleTimeBlockCompleted(b1.id, day);
+    expect(store.completedTimeBlockCountForDate(day), 1);
+    expect(store.timeBlockProgressForDate(day), closeTo(1 / 3, 0.001));
+
+    store.setActiveFocusBlock(b3.id);
+    expect(store.activeFocusBlockId, b3.id);
+    await store.deleteTimeBlock(b3.id);
+    expect(store.activeFocusBlockId, isNull);
   });
 
   test('UpdateService compares versions and validates trusted HTTPS URLs', () {
