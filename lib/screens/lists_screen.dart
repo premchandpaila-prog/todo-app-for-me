@@ -7,6 +7,7 @@ import '../widgets/task_card.dart';
 import '../widgets/task_editor_sheet.dart';
 import '../services/update_service.dart';
 import '../widgets/about_update_sheet.dart';
+import '../widgets/notification_settings_sheet.dart';
 
 class ListsScreen extends StatelessWidget {
   const ListsScreen({
@@ -94,6 +95,21 @@ class ListsScreen extends StatelessWidget {
                           style: VesperText.serif(size: 38, height: 1.02),
                         ),
                       ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Notification settings',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      showNotificationSettingsSheet(
+                        context: context,
+                        store: store,
+                      );
+                    },
+                    icon: const Icon(
+                      Icons.notifications_none_rounded,
+                      size: 19,
+                      color: VesperColors.textSecondary,
                     ),
                   ),
                   IconButton(

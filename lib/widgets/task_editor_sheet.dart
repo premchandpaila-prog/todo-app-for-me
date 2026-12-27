@@ -5,6 +5,9 @@ import 'package:uuid/uuid.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
 import '../theme/vesper_theme.dart';
+import 'event_color_picker.dart';
+import 'reminder_picker_sheet.dart';
+import 'time_block_editor_sheet.dart';
 
 Future<void> showTaskEditorSheet({
   required BuildContext context,
@@ -57,6 +60,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   bool _hasDueTime = false;
   late TaskPriority _priority;
   late String _categoryId;
+  String? _colorHex;
+  int? _reminderMinutesBefore;
   late List<Subtask> _subtasks;
 
   bool get _isEditing => widget.existingTask != null;
@@ -75,6 +80,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
         (widget.store.categories.isNotEmpty
             ? widget.store.categories.first.id
             : 'personal');
+    _colorHex = t?.colorHex;
+    _reminderMinutesBefore = t?.reminderMinutesBefore;
     _subtasks = t != null ? List<Subtask>.from(t.subtasks) : [];
   }
 
@@ -176,6 +183,10 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
         hasDueTime: _hasDueTime,
         priority: _priority,
         categoryId: _categoryId,
+        colorHex: _colorHex,
+        clearColor: _colorHex == null,
+        reminderMinutesBefore: _reminderMinutesBefore,
+        clearReminder: _reminderMinutesBefore == null,
         subtasks: _subtasks,
       );
       await widget.store.updateTask(updated);
@@ -187,6 +198,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
         hasDueTime: _hasDueTime,
         priority: _priority,
         categoryId: _categoryId,
+        colorHex: _colorHex,
+        reminderMinutesBefore: _reminderMinutesBefore,
         subtasks: _subtasks,
       );
     }
@@ -700,6 +713,135 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                   ],
                 ),
               ),
+
+              const SizedBox(height: 18),
+
+              // Event Colour Section (synced with linked Timeline blocks)
+              Text('COLOUR', style: VesperText.label(size: 10.5)),
+              const SizedBox(height: 10),
+              EventColorPicker(
+                selectedColorHex: _colorHex,
+                fallbackColor: widget.store.categoryById(_categoryId).color,
+                onChanged: (hex) => setState(() => _colorHex = hex),
+              ),
+
+              const SizedBox(height: 18),
+
+              // Reminder Section
+              Text('REMINDER', style: VesperText.label(size: 10.5)),
+              const SizedBox(height: 10),
+              ReminderSelector(
+                selectedMinutes: _reminderMinutesBefore,
+                onChanged: (mins) =>
+                    setState(() => _reminderMinutesBefore = mins),
+              ),
+
+              if (_isEditing) ...[
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Text('WORK SESSIONS', style: VesperText.label(size: 10.5)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        final task = widget.existingTask!;
+                        final targetDate = _dueDate ?? DateTime.now();
+                        Navigator.of(context).pop();
+                        showTimeBlockEditorSheet(
+                          context: context,
+                          store: widget.store,
+                          selectedDate: targetDate,
+                          initialDurationMinutes: 60,
+                          initialLinkedTask: task,
+                        );
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: VesperColors.amberLight,
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 15),
+                      label: Text(
+                        'Schedule',
+                        style: VesperText.sans(
+                          size: 12,
+                          weight: FontWeight.w600,
+                          color: VesperColors.amberLight,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Builder(
+                  builder: (_) {
+                    final sessions =
+                        widget.store.timeBlocksForTask(widget.existingTask!.id);
+                    if (sessions.isEmpty) {
+                      return Text(
+                        'No Timeline work sessions scheduled yet.',
+                        style: VesperText.sans(
+                          size: 12,
+                          color: VesperColors.textTertiary,
+                        ),
+                      );
+                    }
+                    return Column(
+                      children: sessions.map((b) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: VesperColors.surfaceElevated,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 4,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: b.resolvedColor(
+                                      widget.store.categoryById(b.categoryId),
+                                      linkedTask: widget.existingTask,
+                                    ),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    '${DateFormat('MMM d').format(b.date)} · ${b.timeRangeLabel}',
+                                    style: VesperText.mono(
+                                      size: 11.5,
+                                      color: VesperColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  b.durationLabel,
+                                  style: VesperText.mono(
+                                    size: 11,
+                                    color: VesperColors.amberLight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
 
               const SizedBox(height: 22),
 

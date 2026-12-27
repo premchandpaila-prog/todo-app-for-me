@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
+import '../services/notification_service.dart';
 import '../theme/vesper_theme.dart';
 import '../widgets/daily_progress_ring.dart';
 
@@ -36,15 +37,20 @@ enum FocusMode {
 }
 
 class FocusScreen extends StatefulWidget {
-  const FocusScreen({super.key, required this.store});
+  const FocusScreen({
+    super.key,
+    required this.store,
+    this.notificationService,
+  });
 
   final VesperStore store;
+  final NotificationService? notificationService;
 
   @override
-  State<FocusScreen> createState() => _FocusScreenState();
+  State<FocusScreen> createState() => FocusScreenState();
 }
 
-class _FocusScreenState extends State<FocusScreen> {
+class FocusScreenState extends State<FocusScreen> {
   FocusMode _mode = FocusMode.focus;
   Timer? _timer;
   bool _isRunning = false;
@@ -62,7 +68,36 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    widget.notificationService?.cancelFocusNotification();
     super.dispose();
+  }
+
+  void handleExternalAction(String action) {
+    if (!mounted) return;
+    if (action == 'focus_pause' && _isRunning) {
+      _toggleTimer();
+    } else if (action == 'focus_resume' && !_isRunning) {
+      _toggleTimer();
+    } else if (action == 'focus_end') {
+      _resetTimer();
+    }
+  }
+
+  String _activeTitle() {
+    final task = widget.store.taskById(widget.store.activeFocusTaskId);
+    if (task != null) return task.title;
+    final block = widget.store.timeBlockById(widget.store.activeFocusBlockId);
+    if (block != null) return block.title;
+    return _mode == FocusMode.focus ? 'Deep Focus' : _mode.label;
+  }
+
+  void _syncLiveNotification() {
+    widget.notificationService?.updateFocusNotification(
+      title: _activeTitle(),
+      remainingSeconds: _remainingSeconds,
+      isRunning: _isRunning,
+      settings: widget.store.notificationSettings,
+    );
   }
 
   int _durationForMode(FocusMode mode) {
@@ -79,6 +114,7 @@ class _FocusScreenState extends State<FocusScreen> {
   void _switchMode(FocusMode next) {
     HapticFeedback.selectionClick();
     _timer?.cancel();
+    widget.notificationService?.cancelFocusNotification();
     setState(() {
       _mode = next;
       _isRunning = false;
@@ -92,15 +128,18 @@ class _FocusScreenState extends State<FocusScreen> {
     if (_isRunning) {
       _timer?.cancel();
       setState(() => _isRunning = false);
+      _syncLiveNotification();
       return;
     }
     setState(() => _isRunning = true);
+    _syncLiveNotification();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_remainingSeconds <= 1) {
         timer.cancel();
         _onPhaseComplete();
       } else {
         setState(() => _remainingSeconds -= 1);
+        _syncLiveNotification();
       }
     });
   }
@@ -108,6 +147,7 @@ class _FocusScreenState extends State<FocusScreen> {
   void _resetTimer() {
     HapticFeedback.lightImpact();
     _timer?.cancel();
+    widget.notificationService?.cancelFocusNotification();
     setState(() {
       _isRunning = false;
       _totalSeconds = _durationForMode(_mode);
@@ -119,6 +159,7 @@ class _FocusScreenState extends State<FocusScreen> {
     HapticFeedback.heavyImpact();
     final finishedMode = _mode;
     final linkedTask = widget.store.taskById(widget.store.activeFocusTaskId);
+    widget.notificationService?.cancelFocusNotification();
 
     if (finishedMode == FocusMode.focus) {
       final mins = (_totalSeconds / 60).round();
@@ -128,6 +169,11 @@ class _FocusScreenState extends State<FocusScreen> {
         durationMinutes: mins,
       );
       _completedCycleCount += 1;
+      widget.notificationService?.showFocusAlert(
+        title: 'Focus session complete',
+        body: '$mins min logged · Ready for a break.',
+        settings: widget.store.notificationSettings,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Session complete — $mins min logged')),
@@ -138,6 +184,11 @@ class _FocusScreenState extends State<FocusScreen> {
           : FocusMode.shortBreak;
       if (mounted) _switchMode(nextMode);
     } else {
+      widget.notificationService?.showFocusAlert(
+        title: 'Break complete',
+        body: 'Ready for your next focus session.',
+        settings: widget.store.notificationSettings,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Break complete — ready to focus')),

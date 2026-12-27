@@ -576,4 +576,142 @@ void main() {
     expect(plan.validOverdueKeys.length, 1);
     expect(plan.validOverdueKeys.first, startsWith('task_incomplete|'));
   });
+
+  test('Bidirectional Task & Timeline sync supports colours, multiple sessions, and safe deletion',
+      () async {
+    final store = VesperStore();
+    await store.init();
+    final day = DateTime(2026, 12, 28);
+
+    final task = await store.addTask(
+      title: 'Write report',
+      colorHex: '#4F9CF9',
+      reminderMinutesBefore: 15,
+      dueDate: DateTime(2026, 12, 30, 17, 0),
+      hasDueTime: true,
+    );
+
+    final s1 = await store.addTimeBlock(
+      title: task.title,
+      date: day,
+      startMinutes: 9 * 60,
+      durationMinutes: 60,
+      taskId: task.id,
+    );
+    final s2 = await store.addTimeBlock(
+      title: task.title,
+      date: day,
+      startMinutes: 14 * 60,
+      durationMinutes: 45,
+      taskId: task.id,
+    );
+
+    expect(store.timeBlocksForTask(task.id).length, 2);
+    expect(store.timeBlockById(s1.id)?.colorHex, '#4F9CF9');
+    expect(store.timeBlockById(s2.id)?.reminderMinutesBefore, 15);
+
+    // Updating task propagates metadata & colour to all linked sessions
+    await store.updateTask(
+      task.copyWith(
+        title: 'Write Q4 report',
+        colorHex: '#9B7BF7',
+        reminderMinutesBefore: 30,
+      ),
+    );
+    expect(store.timeBlockById(s1.id)?.title, 'Write Q4 report');
+    expect(store.timeBlockById(s2.id)?.colorHex, '#9B7BF7');
+    expect(store.timeBlockById(s1.id)?.reminderMinutesBefore, 30);
+
+    // Updating one session propagates metadata back to task & sibling session
+    // without touching the task's dueDate deadline or sibling start time
+    final editedS1 = store.timeBlockById(s1.id)!;
+    await store.updateTimeBlock(
+      editedS1.copyWith(title: 'Finalize Q4 report', colorHex: '#4CC38A'),
+    );
+    expect(store.taskById(task.id)?.title, 'Finalize Q4 report');
+    expect(store.taskById(task.id)?.colorHex, '#4CC38A');
+    expect(store.taskById(task.id)?.dueDate, DateTime(2026, 12, 30, 17, 0));
+    expect(store.timeBlockById(s2.id)?.startMinutes, 14 * 60);
+    expect(store.timeBlockById(s2.id)?.title, 'Finalize Q4 report');
+
+    // Completion syncs both ways
+    await store.toggleTimeBlockCompleted(s1.id, day);
+    expect(store.taskById(task.id)?.isCompleted, isTrue);
+    await store.toggleTaskCompleted(task.id);
+    expect(store.timeBlockById(s1.id)?.isCompleted, isFalse);
+
+    // Deleting a Timeline block unschedules it WITHOUT deleting the original task
+    await store.deleteTimeBlock(s1.id);
+    expect(store.timeBlockById(s1.id), isNull);
+    expect(store.taskById(task.id), isNotNull);
+    expect(store.timeBlocksForTask(task.id).length, 1);
+  });
+
+  test('Smart NotificationService honors master toggle, quiet hours, habit skipping, and deduplication',
+      () {
+    final now = DateTime(2026, 12, 27, 8, 0);
+    final today = DateTime(2026, 12, 27);
+
+    final task = TodoTask(
+      id: 't_linked',
+      title: 'Linked Task',
+      dueDate: DateTime(2026, 12, 27, 15, 0),
+      hasDueTime: true,
+      reminderMinutesBefore: 10,
+      createdAt: now,
+    );
+    final linkedBlock = TimeBlock(
+      id: 'b_linked',
+      title: 'Linked Task',
+      date: today,
+      startMinutes: 10 * 60,
+      durationMinutes: 60,
+      taskId: task.id,
+      reminderMinutesBefore: 10,
+      createdAt: now,
+    );
+    final habit = Habit(
+      id: 'h1',
+      title: 'Read 20m',
+      frequency: HabitFrequency.daily,
+      reminderMinutes: 9 * 60,
+      completedDates: [Habit.dateKey(today)],
+      createdAt: now,
+    );
+
+    // Master toggle off -> zero notifications
+    final offPlan = NotificationService.buildSchedulePlan(
+      tasks: [task],
+      timeBlocks: [linkedBlock],
+      habits: [habit],
+      settings: const NotificationSettings(masterEnabled: false),
+      nowOverride: now,
+      recurringHorizonDays: 2,
+    );
+    expect(offPlan.items, isEmpty);
+
+    // Normal settings: timeline reminder suppresses duplicate pre-deadline task alert
+    // and completed habit day 0 is skipped
+    final plan = NotificationService.buildSchedulePlan(
+      tasks: [task],
+      timeBlocks: [linkedBlock],
+      habits: [habit],
+      settings: const NotificationSettings(),
+      nowOverride: now,
+      recurringHorizonDays: 2,
+    );
+    expect(plan.items.any((e) => e.type == 'timeline'), isTrue);
+    expect(plan.items.any((e) => e.type == 'task' && e.itemId == task.id), isFalse);
+    final habitSpecs = plan.items.where((e) => e.type == 'habit').toList();
+    expect(habitSpecs.length, 2); // day 1 and day 2 only
+
+    // Quiet hours defer trigger times until quietEndMinutes
+    const quiet = NotificationSettings(
+      quietHoursEnabled: true,
+      quietStartMinutes: 9 * 60,
+      quietEndMinutes: 12 * 60,
+    );
+    final deferred = quiet.nextAllowedTime(DateTime(2026, 12, 27, 9, 50));
+    expect(deferred, DateTime(2026, 12, 27, 12, 0));
+  });
 }

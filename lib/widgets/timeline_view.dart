@@ -916,7 +916,6 @@ class _TimelineViewState extends State<TimelineView> {
   }) {
     final block = placed.block;
     final category = widget.store.categoryById(block.categoryId);
-    final accent = category.color;
     final isDragging = _activeBlockId == block.id;
     final isCompleted = block.isCompletedOn(widget.selectedDate);
     final isActiveFocus =
@@ -935,6 +934,7 @@ class _TimelineViewState extends State<TimelineView> {
     final isCompact = height < 52;
     final isTiny = height < 32;
     final linkedTask = widget.store.taskById(block.taskId);
+    final eventColor = block.resolvedColor(category, linkedTask: linkedTask);
 
     return AnimatedPositioned(
       duration: isDragging || reducedMotion
@@ -957,46 +957,40 @@ class _TimelineViewState extends State<TimelineView> {
           );
 
           final Color bgColor;
-          final Color borderColor;
-          final double borderWidth;
           final Color leftBarColor;
 
           switch (visualState) {
             case _BlockVisualState.completed:
-              bgColor = VesperColors.surfaceBase;
-              borderColor = VesperColors.hairline;
-              borderWidth = 1.0;
-              leftBarColor = VesperColors.amber.withValues(alpha: 0.35);
+              bgColor = Color.alphaBlend(
+                eventColor.withValues(alpha: 0.055),
+                VesperColors.surfaceBase,
+              );
+              leftBarColor = VesperColors.darkerAccent(eventColor, 0.35)
+                  .withValues(alpha: 0.36);
             case _BlockVisualState.activeFocus:
               bgColor = Color.alphaBlend(
-                VesperColors.amber.withValues(alpha: 0.11),
+                eventColor.withValues(alpha: 0.25),
                 VesperColors.surfaceElevated,
               );
-              borderColor = VesperColors.amber.withValues(alpha: 0.78);
-              borderWidth = 1.4;
-              leftBarColor = VesperColors.amber;
+              leftBarColor = VesperColors.darkerAccent(eventColor, 0.14);
             case _BlockVisualState.now:
               bgColor = Color.alphaBlend(
-                VesperColors.amber.withValues(alpha: 0.065),
+                eventColor.withValues(alpha: 0.21),
                 VesperColors.surfaceElevated,
               );
-              borderColor = VesperColors.amber.withValues(alpha: 0.48);
-              borderWidth = 1.2;
-              leftBarColor = VesperColors.amber;
+              leftBarColor = VesperColors.darkerAccent(eventColor, 0.18);
             case _BlockVisualState.overdue:
-              bgColor = VesperColors.surfaceElevated;
-              borderColor = isOverlapping
-                  ? VesperColors.terracotta.withValues(alpha: 0.55)
-                  : VesperColors.terracotta.withValues(alpha: 0.28);
-              borderWidth = 1.0;
-              leftBarColor = VesperColors.terracotta.withValues(alpha: 0.8);
+              bgColor = Color.alphaBlend(
+                eventColor.withValues(alpha: 0.13),
+                VesperColors.surfaceElevated,
+              );
+              leftBarColor = VesperColors.darkerAccent(eventColor, 0.24);
             case _BlockVisualState.upcoming:
-              bgColor = VesperColors.surfaceElevated;
-              borderColor = isOverlapping
-                  ? VesperColors.terracotta.withValues(alpha: 0.55)
-                  : VesperColors.hairlineStrong;
-              borderWidth = 1.0;
-              leftBarColor = accent;
+              bgColor = Color.alphaBlend(
+                eventColor.withValues(alpha: 0.16),
+                VesperColors.surfaceElevated,
+              );
+              leftBarColor = VesperColors.darkerAccent(eventColor, 0.22);
           }
 
           return GestureDetector(
@@ -1022,17 +1016,11 @@ class _TimelineViewState extends State<TimelineView> {
               decoration: BoxDecoration(
                 color: bgColor,
                 borderRadius: BorderRadius.circular(isTiny ? 9 : 14),
-                border: Border.all(
-                  color: isDragging
-                      ? VesperColors.amberLight.withValues(alpha: 0.85)
-                      : borderColor,
-                  width: isDragging ? 1.5 : borderWidth,
-                ),
                 boxShadow: isDragging
                     ? [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          blurRadius: 16,
+                          color: Colors.black.withValues(alpha: 0.48),
+                          blurRadius: 14,
                           offset: const Offset(0, 6),
                         ),
                       ]
@@ -1040,19 +1028,19 @@ class _TimelineViewState extends State<TimelineView> {
               ),
               child: Stack(
                 children: [
-                  // Subtle vertical state/category rail
+                  // Thick 6px darker, saturated vertical colour accent bar
                   Positioned(
                     left: 0,
                     top: 0,
                     bottom: 0,
-                    width: 3.5,
+                    width: 6.0,
                     child: ColoredBox(color: leftBarColor),
                   ),
 
                   // Main card content
                   Padding(
                     padding: EdgeInsets.fromLTRB(
-                      10,
+                      13,
                       isTiny ? 2 : (isCompact ? 5 : 8),
                       6,
                       isTiny ? 2 : 7,
@@ -1073,7 +1061,7 @@ class _TimelineViewState extends State<TimelineView> {
                             decoration: BoxDecoration(
                               color: isCompleted
                                   ? VesperColors.surfaceRaised
-                                  : accent.withValues(alpha: 0.14),
+                                  : eventColor.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Icon(
@@ -1081,7 +1069,7 @@ class _TimelineViewState extends State<TimelineView> {
                               size: 13.5,
                               color: isCompleted
                                   ? VesperColors.textTertiary
-                                  : accent,
+                                  : eventColor,
                             ),
                           ),
                         ],

@@ -13,6 +13,7 @@ class VesperStore extends ChangeNotifier {
   static const String _settingsKey = 'vesper_settings_v1';
   static const String _timeBlocksKey = 'vesper_time_blocks_v1';
   static const String _habitsKey = 'vesper_habits_v1';
+  static const String _notifSettingsKey = 'vesper_notification_settings_v1';
 
   final Uuid _uuid = const Uuid();
   SharedPreferences? _prefs;
@@ -22,7 +23,9 @@ class VesperStore extends ChangeNotifier {
   List<FocusSessionRecord> _focusSessions = [];
   List<TimeBlock> _timeBlocks = [];
   List<Habit> _habits = [];
+  NotificationSettings _notificationSettings = const NotificationSettings();
   bool _initialized = false;
+  bool _isSyncing = false;
 
   // Focus Timer preferences
   int pomodoroMinutes = 25;
@@ -43,6 +46,7 @@ class VesperStore extends ChangeNotifier {
       List.unmodifiable(_focusSessions);
   List<TimeBlock> get timeBlocks => List.unmodifiable(_timeBlocks);
   List<Habit> get habits => List.unmodifiable(_habits);
+  NotificationSettings get notificationSettings => _notificationSettings;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -52,6 +56,17 @@ class VesperStore extends ChangeNotifier {
     final settingsJson = _prefs?.getString(_settingsKey);
     final timeBlocksJson = _prefs?.getString(_timeBlocksKey);
     final habitsJson = _prefs?.getString(_habitsKey);
+    final notifSettingsJson = _prefs?.getString(_notifSettingsKey);
+
+    if (notifSettingsJson != null) {
+      try {
+        _notificationSettings = NotificationSettings.fromJson(
+          jsonDecode(notifSettingsJson) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        _notificationSettings = const NotificationSettings();
+      }
+    }
 
     if (settingsJson != null) {
       final map = jsonDecode(settingsJson) as Map<String, dynamic>;
@@ -304,6 +319,8 @@ class VesperStore extends ChangeNotifier {
     bool hasDueTime = false,
     TaskPriority priority = TaskPriority.medium,
     String categoryId = 'personal',
+    String? colorHex,
+    int? reminderMinutesBefore,
     List<Subtask> subtasks = const [],
   }) async {
     final task = TodoTask(
@@ -314,6 +331,8 @@ class VesperStore extends ChangeNotifier {
       hasDueTime: hasDueTime,
       priority: priority,
       categoryId: categoryId,
+      colorHex: colorHex,
+      reminderMinutesBefore: reminderMinutesBefore,
       subtasks: subtasks,
       createdAt: DateTime.now(),
       orderIndex: _tasks.isEmpty
@@ -331,8 +350,51 @@ class VesperStore extends ChangeNotifier {
     final idx = _tasks.indexWhere((t) => t.id == updated.id);
     if (idx == -1) return;
     _tasks[idx] = updated;
+
+    var blocksChanged = false;
+    if (!_isSyncing) {
+      _isSyncing = true;
+      try {
+        final todayKey = TimeBlock.dateKey(DateTime.now());
+        for (var i = 0; i < _timeBlocks.length; i++) {
+          final b = _timeBlocks[i];
+          if (b.taskId != updated.id) continue;
+          var nextCompletedDates = b.completedDates;
+          var nextCompleted = b.isCompleted;
+          if (b.recurrence == RecurrenceRule.none) {
+            nextCompleted = updated.isCompleted;
+          } else {
+            final copy = List<String>.from(b.completedDates);
+            if (updated.isCompleted && !copy.contains(todayKey)) {
+              copy.add(todayKey);
+              nextCompletedDates = copy;
+            } else if (!updated.isCompleted && copy.contains(todayKey)) {
+              copy.remove(todayKey);
+              nextCompletedDates = copy;
+            }
+          }
+          _timeBlocks[i] = b.copyWith(
+            title: updated.title,
+            categoryId: updated.categoryId,
+            colorHex: updated.colorHex,
+            clearColor: updated.colorHex == null,
+            reminderMinutesBefore: updated.reminderMinutesBefore,
+            clearReminder: updated.reminderMinutesBefore == null,
+            isCompleted: nextCompleted,
+            completedDates: nextCompletedDates,
+          );
+          blocksChanged = true;
+        }
+      } finally {
+        _isSyncing = false;
+      }
+    }
+
     notifyListeners();
-    await _persistTasks();
+    await Future.wait([
+      _persistTasks(),
+      if (blocksChanged) _persistTimeBlocks(),
+    ]);
   }
 
   Future<void> toggleTaskCompleted(String taskId) async {
@@ -345,8 +407,38 @@ class VesperStore extends ChangeNotifier {
       completedAt: nextDone ? DateTime.now() : null,
       clearCompletedAt: !nextDone,
     );
+
+    var blocksChanged = false;
+    if (!_isSyncing) {
+      _isSyncing = true;
+      try {
+        final todayKey = TimeBlock.dateKey(DateTime.now());
+        for (var i = 0; i < _timeBlocks.length; i++) {
+          final b = _timeBlocks[i];
+          if (b.taskId != taskId) continue;
+          if (b.recurrence == RecurrenceRule.none) {
+            _timeBlocks[i] = b.copyWith(isCompleted: nextDone);
+          } else {
+            final nextDates = List<String>.from(b.completedDates);
+            if (nextDone && !nextDates.contains(todayKey)) {
+              nextDates.add(todayKey);
+            } else if (!nextDone) {
+              nextDates.remove(todayKey);
+            }
+            _timeBlocks[i] = b.copyWith(completedDates: nextDates);
+          }
+          blocksChanged = true;
+        }
+      } finally {
+        _isSyncing = false;
+      }
+    }
+
     notifyListeners();
-    await _persistTasks();
+    await Future.wait([
+      _persistTasks(),
+      if (blocksChanged) _persistTimeBlocks(),
+    ]);
   }
 
   Future<void> toggleSubtask(String taskId, String subtaskId) async {
@@ -368,8 +460,19 @@ class VesperStore extends ChangeNotifier {
     if (_activeFocusTaskId == taskId) {
       _activeFocusTaskId = null;
     }
+    // Detach task link from any scheduled Timeline blocks so no dangling refs remain.
+    var blocksChanged = false;
+    for (var i = 0; i < _timeBlocks.length; i++) {
+      if (_timeBlocks[i].taskId == taskId) {
+        _timeBlocks[i] = _timeBlocks[i].copyWith(clearTaskId: true);
+        blocksChanged = true;
+      }
+    }
     notifyListeners();
-    await _persistTasks();
+    await Future.wait([
+      _persistTasks(),
+      if (blocksChanged) _persistTimeBlocks(),
+    ]);
     return removed;
   }
 
@@ -664,6 +767,7 @@ class VesperStore extends ChangeNotifier {
     required int startMinutes,
     required int durationMinutes,
     String categoryId = 'work',
+    String? colorHex,
     String? taskId,
     int? reminderMinutesBefore,
     RecurrenceRule recurrence = RecurrenceRule.none,
@@ -676,6 +780,7 @@ class VesperStore extends ChangeNotifier {
     final snappedDur = TimeBlock.snapTo5(durationMinutes)
         .clamp(TimeBlock.minDurationMinutes, maxDur);
 
+    final linkedTask = taskById(taskId);
     final block = TimeBlock(
       id: _uuid.v4(),
       title: title.trim(),
@@ -684,8 +789,10 @@ class VesperStore extends ChangeNotifier {
       startMinutes: snappedStart,
       durationMinutes: snappedDur,
       categoryId: categoryId,
+      colorHex: colorHex ?? linkedTask?.colorHex,
       taskId: taskId,
-      reminderMinutesBefore: reminderMinutesBefore,
+      reminderMinutesBefore:
+          reminderMinutesBefore ?? linkedTask?.reminderMinutesBefore,
       recurrence: recurrence,
       createdAt: DateTime.now(),
     );
@@ -695,33 +802,119 @@ class VesperStore extends ChangeNotifier {
     return block;
   }
 
+  List<TimeBlock> timeBlocksForTask(String taskId) {
+    return _timeBlocks.where((b) => b.taskId == taskId).toList()
+      ..sort((a, b) {
+        final d = a.date.compareTo(b.date);
+        if (d != 0) return d;
+        return a.startMinutes.compareTo(b.startMinutes);
+      });
+  }
+
   Future<void> updateTimeBlock(TimeBlock updated) async {
     final idx = _timeBlocks.indexWhere((b) => b.id == updated.id);
     if (idx == -1) return;
     _timeBlocks[idx] = updated;
+
+    var tasksChanged = false;
+    var otherBlocksChanged = false;
+    if (!_isSyncing && updated.taskId != null) {
+      final tIdx = _tasks.indexWhere((t) => t.id == updated.taskId);
+      if (tIdx != -1) {
+        _isSyncing = true;
+        try {
+          final linked = _tasks[tIdx];
+          final syncedTask = linked.copyWith(
+            title: updated.title,
+            categoryId: updated.categoryId,
+            colorHex: updated.colorHex,
+            clearColor: updated.colorHex == null,
+            reminderMinutesBefore: updated.reminderMinutesBefore,
+            clearReminder: updated.reminderMinutesBefore == null,
+          );
+          _tasks[tIdx] = syncedTask;
+          tasksChanged = true;
+
+          // Keep sibling work sessions for the same task in sync on metadata
+          for (var i = 0; i < _timeBlocks.length; i++) {
+            final sibling = _timeBlocks[i];
+            if (sibling.id == updated.id || sibling.taskId != updated.taskId) {
+              continue;
+            }
+            _timeBlocks[i] = sibling.copyWith(
+              title: updated.title,
+              categoryId: updated.categoryId,
+              colorHex: updated.colorHex,
+              clearColor: updated.colorHex == null,
+              reminderMinutesBefore: updated.reminderMinutesBefore,
+              clearReminder: updated.reminderMinutesBefore == null,
+            );
+            otherBlocksChanged = true;
+          }
+        } finally {
+          _isSyncing = false;
+        }
+      }
+    }
+
     notifyListeners();
-    await _persistTimeBlocks();
+    await Future.wait([
+      _persistTimeBlocks(),
+      if (tasksChanged || otherBlocksChanged) _persistTasks(),
+    ]);
   }
 
   Future<void> toggleTimeBlockCompleted(String blockId, DateTime date) async {
     final idx = _timeBlocks.indexWhere((b) => b.id == blockId);
     if (idx == -1) return;
     final current = _timeBlocks[idx];
+    final bool nextDone;
 
     if (current.recurrence == RecurrenceRule.none) {
-      _timeBlocks[idx] = current.copyWith(isCompleted: !current.isCompleted);
+      nextDone = !current.isCompleted;
+      _timeBlocks[idx] = current.copyWith(isCompleted: nextDone);
     } else {
       final key = TimeBlock.dateKey(date);
       final nextDates = List<String>.from(current.completedDates);
       if (nextDates.contains(key)) {
         nextDates.remove(key);
+        nextDone = false;
       } else {
         nextDates.add(key);
+        nextDone = true;
       }
       _timeBlocks[idx] = current.copyWith(completedDates: nextDates);
     }
+
+    var tasksChanged = false;
+    if (!_isSyncing && current.taskId != null) {
+      final tIdx = _tasks.indexWhere((t) => t.id == current.taskId);
+      if (tIdx != -1) {
+        _isSyncing = true;
+        try {
+          _tasks[tIdx] = _tasks[tIdx].copyWith(
+            isCompleted: nextDone,
+            completedAt: nextDone ? DateTime.now() : null,
+            clearCompletedAt: !nextDone,
+          );
+          tasksChanged = true;
+        } finally {
+          _isSyncing = false;
+        }
+      }
+    }
+
     notifyListeners();
-    await _persistTimeBlocks();
+    await Future.wait([
+      _persistTimeBlocks(),
+      if (tasksChanged) _persistTasks(),
+    ]);
+  }
+
+  Future<void> updateNotificationSettings(NotificationSettings next) async {
+    _notificationSettings = next;
+    notifyListeners();
+    await _prefs?.setString(_notifSettingsKey, jsonEncode(next.toJson()));
   }
 
   Future<TimeBlock?> duplicateTimeBlock(
@@ -747,6 +940,7 @@ class VesperStore extends ChangeNotifier {
       startMinutes: nextStart,
       durationMinutes: nextDur,
       categoryId: source.categoryId,
+      colorHex: source.colorHex,
       taskId: source.taskId,
       reminderMinutesBefore: source.reminderMinutesBefore,
       recurrence: RecurrenceRule.none,

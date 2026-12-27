@@ -204,6 +204,8 @@ class TodoTask {
     this.hasDueTime = false,
     this.priority = TaskPriority.medium,
     this.categoryId = 'personal',
+    this.colorHex,
+    this.reminderMinutesBefore,
     this.subtasks = const [],
     required this.createdAt,
     this.completedAt,
@@ -219,11 +221,18 @@ class TodoTask {
   final bool hasDueTime;
   final TaskPriority priority;
   final String categoryId;
+  final String? colorHex;
+  final int? reminderMinutesBefore;
   final List<Subtask> subtasks;
   final DateTime createdAt;
   final DateTime? completedAt;
   final int focusMinutesSpent;
   final int orderIndex;
+
+  Color resolvedColor(TaskCategory category) =>
+      colorHex != null && colorHex!.isNotEmpty
+          ? VesperColors.hexToColor(colorHex!)
+          : category.color;
 
   int get completedSubtaskCount => subtasks.where((s) => s.isCompleted).length;
 
@@ -264,6 +273,10 @@ class TodoTask {
     bool? hasDueTime,
     TaskPriority? priority,
     String? categoryId,
+    String? colorHex,
+    bool clearColor = false,
+    int? reminderMinutesBefore,
+    bool clearReminder = false,
     List<Subtask>? subtasks,
     DateTime? completedAt,
     bool clearCompletedAt = false,
@@ -279,6 +292,10 @@ class TodoTask {
       hasDueTime: clearDueDate ? false : (hasDueTime ?? this.hasDueTime),
       priority: priority ?? this.priority,
       categoryId: categoryId ?? this.categoryId,
+      colorHex: clearColor ? null : (colorHex ?? this.colorHex),
+      reminderMinutesBefore: clearReminder
+          ? null
+          : (reminderMinutesBefore ?? this.reminderMinutesBefore),
       subtasks: subtasks ?? this.subtasks,
       createdAt: createdAt,
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
@@ -296,6 +313,8 @@ class TodoTask {
         'hasDueTime': hasDueTime,
         'priority': priority.name,
         'categoryId': categoryId,
+        'colorHex': colorHex,
+        'reminderMinutesBefore': reminderMinutesBefore,
         'subtasks': subtasks.map((s) => s.toJson()).toList(),
         'createdAt': createdAt.toIso8601String(),
         'completedAt': completedAt?.toIso8601String(),
@@ -314,6 +333,9 @@ class TodoTask {
         hasDueTime: json['hasDueTime'] as bool? ?? false,
         priority: TaskPriority.fromName(json['priority'] as String?),
         categoryId: json['categoryId'] as String? ?? 'personal',
+        colorHex: json['colorHex'] as String?,
+        reminderMinutesBefore:
+            (json['reminderMinutesBefore'] as num?)?.toInt(),
         subtasks: (json['subtasks'] as List<dynamic>? ?? [])
             .map((e) => Subtask.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -417,6 +439,7 @@ class TimeBlock {
     required this.startMinutes,
     required this.durationMinutes,
     this.categoryId = 'work',
+    this.colorHex,
     this.taskId,
     this.isCompleted = false,
     this.reminderMinutesBefore,
@@ -432,12 +455,23 @@ class TimeBlock {
   final int startMinutes;
   final int durationMinutes;
   final String categoryId;
+  final String? colorHex;
   final String? taskId;
   final bool isCompleted;
   final int? reminderMinutesBefore;
   final RecurrenceRule recurrence;
   final List<String> completedDates;
   final DateTime createdAt;
+
+  Color resolvedColor(TaskCategory category, {TodoTask? linkedTask}) {
+    if (colorHex != null && colorHex!.isNotEmpty) {
+      return VesperColors.hexToColor(colorHex!);
+    }
+    if (linkedTask?.colorHex != null && linkedTask!.colorHex!.isNotEmpty) {
+      return VesperColors.hexToColor(linkedTask.colorHex!);
+    }
+    return category.color;
+  }
 
   static const int minDurationMinutes = 5;
   static const int precisionMinutes = 5;
@@ -541,6 +575,8 @@ class TimeBlock {
     int? startMinutes,
     int? durationMinutes,
     String? categoryId,
+    String? colorHex,
+    bool clearColor = false,
     String? taskId,
     bool clearTaskId = false,
     bool? isCompleted,
@@ -562,6 +598,7 @@ class TimeBlock {
       startMinutes: nextStart,
       durationMinutes: nextDuration,
       categoryId: categoryId ?? this.categoryId,
+      colorHex: clearColor ? null : (colorHex ?? this.colorHex),
       taskId: clearTaskId ? null : (taskId ?? this.taskId),
       isCompleted: isCompleted ?? this.isCompleted,
       reminderMinutesBefore: clearReminder
@@ -581,6 +618,7 @@ class TimeBlock {
         'startMinutes': startMinutes,
         'durationMinutes': durationMinutes,
         'categoryId': categoryId,
+        'colorHex': colorHex,
         'taskId': taskId,
         'isCompleted': isCompleted,
         'reminderMinutesBefore': reminderMinutesBefore,
@@ -607,6 +645,7 @@ class TimeBlock {
       startMinutes: start,
       durationMinutes: dur,
       categoryId: json['categoryId'] as String? ?? 'work',
+      colorHex: json['colorHex'] as String?,
       taskId: json['taskId'] as String?,
       isCompleted: json['isCompleted'] as bool? ?? false,
       reminderMinutesBefore: (json['reminderMinutesBefore'] as num?)?.toInt(),
@@ -980,5 +1019,117 @@ class Habit {
             DateTime.now(),
       );
 }
+
+class NotificationSettings {
+  const NotificationSettings({
+    this.masterEnabled = true,
+    this.taskRemindersEnabled = true,
+    this.timelineRemindersEnabled = true,
+    this.habitRemindersEnabled = true,
+    this.focusAlertsEnabled = true,
+    this.soundEnabled = true,
+    this.vibrationEnabled = true,
+    this.snoozeMinutes = 10,
+    this.quietHoursEnabled = false,
+    this.quietStartMinutes = 22 * 60,
+    this.quietEndMinutes = 7 * 60,
+  });
+
+  final bool masterEnabled;
+  final bool taskRemindersEnabled;
+  final bool timelineRemindersEnabled;
+  final bool habitRemindersEnabled;
+  final bool focusAlertsEnabled;
+  final bool soundEnabled;
+  final bool vibrationEnabled;
+  final int snoozeMinutes;
+  final bool quietHoursEnabled;
+  final int quietStartMinutes;
+  final int quietEndMinutes;
+
+  bool isInQuietHours(DateTime time) {
+    if (!quietHoursEnabled) return false;
+    final mins = time.hour * 60 + time.minute;
+    if (quietStartMinutes == quietEndMinutes) return false;
+    if (quietStartMinutes < quietEndMinutes) {
+      return mins >= quietStartMinutes && mins < quietEndMinutes;
+    }
+    // Overnight window (e.g. 22:00 -> 07:00)
+    return mins >= quietStartMinutes || mins < quietEndMinutes;
+  }
+
+  DateTime nextAllowedTime(DateTime time) {
+    if (!isInQuietHours(time)) return time;
+    final dayStart = DateTime(time.year, time.month, time.day);
+    final candidate = dayStart.add(Duration(minutes: quietEndMinutes));
+    if (candidate.isAfter(time)) return candidate;
+    return candidate.add(const Duration(days: 1));
+  }
+
+  NotificationSettings copyWith({
+    bool? masterEnabled,
+    bool? taskRemindersEnabled,
+    bool? timelineRemindersEnabled,
+    bool? habitRemindersEnabled,
+    bool? focusAlertsEnabled,
+    bool? soundEnabled,
+    bool? vibrationEnabled,
+    int? snoozeMinutes,
+    bool? quietHoursEnabled,
+    int? quietStartMinutes,
+    int? quietEndMinutes,
+  }) {
+    return NotificationSettings(
+      masterEnabled: masterEnabled ?? this.masterEnabled,
+      taskRemindersEnabled: taskRemindersEnabled ?? this.taskRemindersEnabled,
+      timelineRemindersEnabled:
+          timelineRemindersEnabled ?? this.timelineRemindersEnabled,
+      habitRemindersEnabled:
+          habitRemindersEnabled ?? this.habitRemindersEnabled,
+      focusAlertsEnabled: focusAlertsEnabled ?? this.focusAlertsEnabled,
+      soundEnabled: soundEnabled ?? this.soundEnabled,
+      vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
+      snoozeMinutes: (snoozeMinutes ?? this.snoozeMinutes).clamp(1, 120),
+      quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
+      quietStartMinutes: (quietStartMinutes ?? this.quietStartMinutes).clamp(0, 1439),
+      quietEndMinutes: (quietEndMinutes ?? this.quietEndMinutes).clamp(0, 1439),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'masterEnabled': masterEnabled,
+        'taskRemindersEnabled': taskRemindersEnabled,
+        'timelineRemindersEnabled': timelineRemindersEnabled,
+        'habitRemindersEnabled': habitRemindersEnabled,
+        'focusAlertsEnabled': focusAlertsEnabled,
+        'soundEnabled': soundEnabled,
+        'vibrationEnabled': vibrationEnabled,
+        'snoozeMinutes': snoozeMinutes,
+        'quietHoursEnabled': quietHoursEnabled,
+        'quietStartMinutes': quietStartMinutes,
+        'quietEndMinutes': quietEndMinutes,
+      };
+
+  factory NotificationSettings.fromJson(Map<String, dynamic> json) =>
+      NotificationSettings(
+        masterEnabled: json['masterEnabled'] as bool? ?? true,
+        taskRemindersEnabled: json['taskRemindersEnabled'] as bool? ?? true,
+        timelineRemindersEnabled:
+            json['timelineRemindersEnabled'] as bool? ?? true,
+        habitRemindersEnabled: json['habitRemindersEnabled'] as bool? ?? true,
+        focusAlertsEnabled: json['focusAlertsEnabled'] as bool? ?? true,
+        soundEnabled: json['soundEnabled'] as bool? ?? true,
+        vibrationEnabled: json['vibrationEnabled'] as bool? ?? true,
+        snoozeMinutes: ((json['snoozeMinutes'] as num?)?.toInt() ?? 10).clamp(1, 120),
+        quietHoursEnabled: json['quietHoursEnabled'] as bool? ?? false,
+        quietStartMinutes:
+            ((json['quietStartMinutes'] as num?)?.toInt() ?? 22 * 60)
+                .clamp(0, 1439),
+        quietEndMinutes:
+            ((json['quietEndMinutes'] as num?)?.toInt() ?? 7 * 60)
+                .clamp(0, 1439),
+      );
+}
+
 
 

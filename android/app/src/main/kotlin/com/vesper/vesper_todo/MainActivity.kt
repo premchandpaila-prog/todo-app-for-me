@@ -112,6 +112,11 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             notificationsChannelName
         ).also { channel ->
+            NotificationScheduler.actionCallback = { payload ->
+                runOnUiThread {
+                    channel.invokeMethod("onNotificationAction", payload)
+                }
+            }
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "requestPermission" -> requestNotificationPermission(result)
@@ -120,8 +125,71 @@ class MainActivity : FlutterActivity() {
                         val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
                         val validOverdueKeys =
                             call.argument<List<String>>("validOverdueKeys") ?: emptyList()
-                        NotificationScheduler.syncNotifications(this, items, validOverdueKeys)
+                        val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                        val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        val snoozeMinutes = call.argument<Int>("snoozeMinutes") ?: 10
+                        NotificationScheduler.syncNotifications(
+                            this,
+                            items,
+                            validOverdueKeys,
+                            soundEnabled,
+                            vibrationEnabled,
+                            snoozeMinutes
+                        )
                         result.success(true)
+                    }
+                    "updateFocusNotification" -> {
+                        val title = call.argument<String>("title") ?: "Deep Focus"
+                        val timeText = call.argument<String>("timeText") ?: "25:00"
+                        val isRunning = call.argument<Boolean>("isRunning") ?: false
+                        NotificationScheduler.updateFocusNotification(
+                            this,
+                            title,
+                            timeText,
+                            isRunning
+                        )
+                        result.success(true)
+                    }
+                    "cancelFocusNotification" -> {
+                        NotificationScheduler.cancelFocusNotification(this)
+                        result.success(true)
+                    }
+                    "showFocusAlert" -> {
+                        val title = call.argument<String>("title") ?: "Focus complete"
+                        val body = call.argument<String>("body") ?: ""
+                        val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                        val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        NotificationScheduler.showFocusAlert(
+                            this,
+                            title,
+                            body,
+                            soundEnabled,
+                            vibrationEnabled
+                        )
+                        result.success(true)
+                    }
+                    "scheduleOneShot" -> {
+                        val id = call.argument<Int>("id") ?: 50000
+                        val type = call.argument<String>("type") ?: "task"
+                        val itemId = call.argument<String>("itemId") ?: ""
+                        val title = call.argument<String>("title") ?: "Vesper"
+                        val body = call.argument<String>("body") ?: ""
+                        val triggerAt = call.argument<Number>("triggerAtMillis")?.toLong() ?: 0L
+                        if (itemId.isNotEmpty() && triggerAt > 0L) {
+                            NotificationScheduler.scheduleOneShot(
+                                this,
+                                id,
+                                type,
+                                itemId,
+                                title,
+                                body,
+                                triggerAt
+                            )
+                        }
+                        result.success(true)
+                    }
+                    "getPendingActions" -> {
+                        result.success(NotificationScheduler.consumePendingActions(this))
                     }
                     "getInitialNotification" -> {
                         val payload = pendingTapPayload
@@ -139,9 +207,15 @@ class MainActivity : FlutterActivity() {
         val type = intent.getStringExtra(NotificationScheduler.EXTRA_NOTIF_TYPE)
         val itemId = intent.getStringExtra(NotificationScheduler.EXTRA_ITEM_ID)
         if (type.isNullOrBlank() || itemId.isNullOrBlank()) return null
+        val action = intent.getStringExtra(NotificationScheduler.EXTRA_ACTION)
         intent.removeExtra(NotificationScheduler.EXTRA_NOTIF_TYPE)
         intent.removeExtra(NotificationScheduler.EXTRA_ITEM_ID)
-        return mapOf("type" to type, "itemId" to itemId)
+        intent.removeExtra(NotificationScheduler.EXTRA_ACTION)
+        val map = mutableMapOf("type" to type, "itemId" to itemId)
+        if (!action.isNullOrBlank()) {
+            map["action"] = action
+        }
+        return map
     }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {

@@ -96,6 +96,7 @@ class VesperShell extends StatefulWidget {
 class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   final UpdateService _updateService = UpdateService();
   final NotificationService _notificationService = NotificationService();
+  final GlobalKey<FocusScreenState> _focusKey = GlobalKey<FocusScreenState>();
   int _tabIndex = 0;
   TodayViewMode _todayMode = TodayViewMode.tasks;
   late DateTime _timelineDate;
@@ -126,6 +127,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.store.initialized) {
       _syncNotifications();
+      _notificationService.drainPendingActions();
       _checkForUpdatesSilently(force: false);
     }
   }
@@ -152,11 +154,60 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
     await _notificationService.syncSchedule(
       tasks: widget.store.tasks,
       timeBlocks: widget.store.timeBlocks,
+      habits: widget.store.habits,
+      settings: widget.store.notificationSettings,
     );
   }
 
   void _handleNotificationTap(NotificationTapPayload payload) {
     if (!mounted || !widget.store.initialized) return;
+    final action = payload.action;
+
+    // Live Focus notification actions
+    if (action == 'focus_pause' ||
+        action == 'focus_resume' ||
+        action == 'focus_end') {
+      _focusKey.currentState?.handleExternalAction(action!);
+      return;
+    }
+
+    // Mark Done action from any reminder
+    if (action == 'mark_done') {
+      if (payload.type == 'timeline') {
+        widget.store.toggleTimeBlockCompleted(payload.itemId, DateTime.now());
+      } else if (payload.type == 'habit') {
+        widget.store.toggleHabitOnDate(payload.itemId, DateTime.now());
+      } else {
+        final task = widget.store.taskById(payload.itemId);
+        if (task != null && !task.isCompleted) {
+          widget.store.toggleTaskCompleted(task.id);
+        }
+      }
+      return;
+    }
+
+    // Start Focus action
+    if (action == 'start_focus') {
+      if (payload.type == 'timeline') {
+        final block = widget.store.timeBlockById(payload.itemId);
+        if (block != null) _startFocusOnBlock(block);
+      } else {
+        final task = widget.store.taskById(payload.itemId);
+        if (task != null) _startFocusOnTask(task);
+      }
+      return;
+    }
+
+    if (payload.type == 'focus') {
+      setState(() => _tabIndex = 4);
+      return;
+    }
+
+    if (payload.type == 'habit') {
+      setState(() => _tabIndex = 2);
+      return;
+    }
+
     if (payload.type == 'timeline') {
       final block = widget.store.timeBlockById(payload.itemId);
       if (block == null) return;
@@ -180,7 +231,7 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
           onStartFocus: _startFocusOnBlock,
         );
       });
-    } else if (payload.type == 'task') {
+    } else if (payload.type == 'task' || payload.type == 'overdue') {
       final task = widget.store.taskById(payload.itemId);
       if (task == null) return;
       setState(() {
@@ -370,7 +421,11 @@ class _VesperShellState extends State<VesperShell> with WidgetsBindingObserver {
                       onStartFocus: _startFocusOnTask,
                       updateService: _updateService,
                     ),
-                    FocusScreen(store: widget.store),
+                    FocusScreen(
+                      key: _focusKey,
+                      store: widget.store,
+                      notificationService: _notificationService,
+                    ),
                   ],
                 ),
                 Positioned(

@@ -9,10 +9,20 @@ class NotificationTapPayload {
   const NotificationTapPayload({
     required this.type,
     required this.itemId,
+    this.action,
+    this.title,
+    this.body,
   });
 
-  final String type; // 'timeline' | 'task'
+  /// 'timeline' | 'task' | 'overdue' | 'habit' | 'focus'
+  final String type;
   final String itemId;
+
+  /// Optional action: 'mark_done' | 'snooze' | 'start_focus' | 'reschedule'
+  /// | 'focus_pause' | 'focus_resume' | 'focus_end'
+  final String? action;
+  final String? title;
+  final String? body;
 }
 
 class ScheduledNotificationSpec {
@@ -27,7 +37,7 @@ class ScheduledNotificationSpec {
   });
 
   final int id;
-  final String type;
+  final String type; // 'timeline' | 'task' | 'overdue' | 'habit'
   final String itemId;
   final String title;
   final String body;
@@ -83,89 +93,164 @@ class NotificationService {
     return DateTime(due.year, due.month, due.day, 23, 59);
   }
 
-  /// Builds the complete notification schedule for strictly two categories:
-  /// 1) Upcoming timeline events (with recurrence support)
-  /// 2) Overdue incomplete tasks (one notification per deadline)
+  /// Builds the complete notification schedule across Timeline, Tasks,
+  /// Overdue alerts, and Habits — strictly honoring [settings], deduplicating
+  /// linked items, skipping completed occurrences, and deferring quiet hours.
   static NotificationSchedulePlan buildSchedulePlan({
     required List<TodoTask> tasks,
     required List<TimeBlock> timeBlocks,
+    List<Habit> habits = const [],
+    NotificationSettings settings = const NotificationSettings(),
     DateTime? nowOverride,
     int recurringHorizonDays = 14,
   }) {
+    if (!settings.masterEnabled) {
+      return const NotificationSchedulePlan(items: [], validOverdueKeys: []);
+    }
+
     final now = nowOverride ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final items = <ScheduledNotificationSpec>[];
     final validOverdueKeys = <String>[];
+    final linkedTaskDaysWithTimelineReminder = <String>{};
 
     // 1. Upcoming timeline event reminders
-    for (final block in timeBlocks) {
-      final leadMinutes = block.reminderMinutesBefore;
-      if (leadMinutes == null) continue;
+    if (settings.timelineRemindersEnabled) {
+      for (final block in timeBlocks) {
+        final leadMinutes = block.reminderMinutesBefore;
+        if (leadMinutes == null) continue;
 
-      final candidateDays = <DateTime>[];
-      if (block.recurrence == RecurrenceRule.none) {
-        candidateDays.add(
-          DateTime(block.date.year, block.date.month, block.date.day),
-        );
-      } else {
-        for (var offset = 0; offset <= recurringHorizonDays; offset++) {
-          final day = today.add(Duration(days: offset));
-          if (block.occursOn(day)) {
-            candidateDays.add(day);
+        final candidateDays = <DateTime>[];
+        if (block.recurrence == RecurrenceRule.none) {
+          candidateDays.add(
+            DateTime(block.date.year, block.date.month, block.date.day),
+          );
+        } else {
+          for (var offset = 0; offset <= recurringHorizonDays; offset++) {
+            final day = today.add(Duration(days: offset));
+            if (block.occursOn(day)) {
+              candidateDays.add(day);
+            }
           }
         }
+
+        for (final day in candidateDays) {
+          if (block.isCompletedOn(day)) continue;
+          final eventStart = day.add(Duration(minutes: block.startMinutes));
+          final rawTrigger =
+              eventStart.subtract(Duration(minutes: leadMinutes));
+          final triggerAt = settings.nextAllowedTime(rawTrigger);
+          if (!triggerAt.isAfter(now)) continue;
+
+          final dayKey = TimeBlock.dateKey(day);
+          if (block.taskId != null) {
+            linkedTaskDaysWithTimelineReminder.add('${block.taskId}|$dayKey');
+          }
+
+          final id = stableId('timeline|${block.id}|$dayKey');
+          final leadText = leadMinutes == 0
+              ? 'Starting now'
+              : 'Starts in ${TimeBlock.formatDuration(leadMinutes)}';
+
+          items.add(
+            ScheduledNotificationSpec(
+              id: id,
+              type: 'timeline',
+              itemId: block.id,
+              title: block.title,
+              body: '$leadText · ${block.timeRangeLabel}',
+              triggerAtMillis: triggerAt.millisecondsSinceEpoch,
+            ),
+          );
+        }
       }
+    }
 
-      for (final day in candidateDays) {
-        if (block.isCompletedOn(day)) continue;
-        final eventStart = day.add(Duration(minutes: block.startMinutes));
-        final triggerAt = eventStart.subtract(Duration(minutes: leadMinutes));
-        if (!triggerAt.isAfter(now)) continue;
+    // 2. Task deadline reminders & overdue alerts
+    if (settings.taskRemindersEnabled) {
+      for (final task in tasks) {
+        if (task.isCompleted) continue;
+        final deadline = taskDeadline(task);
+        if (deadline == null) continue;
 
-        final dayKey = TimeBlock.dateKey(day);
-        final id = stableId('timeline|${block.id}|$dayKey');
-        final leadText = leadMinutes == 0
-            ? 'Starting now'
-            : 'Starts in ${TimeBlock.formatDuration(leadMinutes)}';
+        final dayKey = TimeBlock.dateKey(deadline);
+        final hasLinkedTimelineAlert =
+            linkedTaskDaysWithTimelineReminder.contains('${task.id}|$dayKey');
+
+        // Pre-deadline task reminder (deduplicated against linked timeline reminder)
+        final leadMinutes = task.reminderMinutesBefore;
+        if (leadMinutes != null && !hasLinkedTimelineAlert) {
+          final rawTrigger = deadline.subtract(Duration(minutes: leadMinutes));
+          final triggerAt = settings.nextAllowedTime(rawTrigger);
+          if (triggerAt.isAfter(now)) {
+            final leadText = leadMinutes == 0
+                ? 'Due now'
+                : 'Due in ${TimeBlock.formatDuration(leadMinutes)}';
+            final formatted = task.hasDueTime
+                ? DateFormat('MMM d · h:mm a').format(deadline)
+                : DateFormat('MMM d').format(deadline);
+            items.add(
+              ScheduledNotificationSpec(
+                id: stableId('task|${task.id}|$dayKey'),
+                type: 'task',
+                itemId: task.id,
+                title: task.title,
+                body: '$leadText · $formatted',
+                triggerAtMillis: triggerAt.millisecondsSinceEpoch,
+              ),
+            );
+          }
+        }
+
+        // Overdue alert (one notification per deadline)
+        final overdueKey = '${task.id}|${deadline.toIso8601String()}';
+        validOverdueKeys.add(overdueKey);
+        final triggerAt = settings.nextAllowedTime(deadline);
+        final formattedDeadline = task.hasDueTime
+            ? DateFormat('MMM d · h:mm a').format(deadline)
+            : DateFormat('MMM d').format(deadline);
 
         items.add(
           ScheduledNotificationSpec(
-            id: id,
-            type: 'timeline',
-            itemId: block.id,
-            title: block.title,
-            body: '$leadText · ${block.timeRangeLabel}',
+            id: stableId('overdue|$overdueKey'),
+            type: 'overdue',
+            itemId: task.id,
+            title: 'Overdue: ${task.title}',
+            body: 'Scheduled deadline passed ($formattedDeadline).',
             triggerAtMillis: triggerAt.millisecondsSinceEpoch,
+            overdueKey: overdueKey,
           ),
         );
       }
     }
 
-    // 2. Overdue task alerts (only incomplete tasks with a scheduled deadline)
-    for (final task in tasks) {
-      if (task.isCompleted) continue;
-      final deadline = taskDeadline(task);
-      if (deadline == null) continue;
+    // 3. Habit reminders on scheduled days (skip completed occurrences)
+    if (settings.habitRemindersEnabled) {
+      for (final habit in habits) {
+        final mins = habit.reminderMinutes;
+        if (mins == null) continue;
+        for (var offset = 0; offset <= recurringHorizonDays; offset++) {
+          final day = today.add(Duration(days: offset));
+          if (!habit.isScheduledOn(day)) continue;
+          if (habit.isCompletedOn(day)) continue;
 
-      final overdueKey = '${task.id}|${deadline.toIso8601String()}';
-      validOverdueKeys.add(overdueKey);
+          final rawTrigger = day.add(Duration(minutes: mins));
+          final triggerAt = settings.nextAllowedTime(rawTrigger);
+          if (!triggerAt.isAfter(now)) continue;
 
-      final id = stableId('overdue|$overdueKey');
-      final formattedDeadline = task.hasDueTime
-          ? DateFormat('MMM d · h:mm a').format(deadline)
-          : DateFormat('MMM d').format(deadline);
-
-      items.add(
-        ScheduledNotificationSpec(
-          id: id,
-          type: 'overdue',
-          itemId: task.id,
-          title: 'Overdue: ${task.title}',
-          body: 'Scheduled deadline passed ($formattedDeadline).',
-          triggerAtMillis: deadline.millisecondsSinceEpoch,
-          overdueKey: overdueKey,
-        ),
-      );
+          final dayKey = Habit.dateKey(day);
+          items.add(
+            ScheduledNotificationSpec(
+              id: stableId('habit|${habit.id}|$dayKey'),
+              type: 'habit',
+              itemId: habit.id,
+              title: habit.title,
+              body: 'Scheduled habit · ${habit.scheduleLabel}',
+              triggerAtMillis: triggerAt.millisecondsSinceEpoch,
+            ),
+          );
+        }
+      }
     }
 
     return NotificationSchedulePlan(
@@ -190,13 +275,93 @@ class NotificationService {
   Future<void> syncSchedule({
     required List<TodoTask> tasks,
     required List<TimeBlock> timeBlocks,
+    List<Habit> habits = const [],
+    NotificationSettings settings = const NotificationSettings(),
   }) async {
     if (!_isAndroid) return;
-    final plan = buildSchedulePlan(tasks: tasks, timeBlocks: timeBlocks);
+    final plan = buildSchedulePlan(
+      tasks: tasks,
+      timeBlocks: timeBlocks,
+      habits: habits,
+      settings: settings,
+    );
     try {
       await _channel.invokeMethod<bool>('syncNotifications', {
         'items': plan.items.map((e) => e.toMap()).toList(),
         'validOverdueKeys': plan.validOverdueKeys,
+        'soundEnabled': settings.soundEnabled,
+        'vibrationEnabled': settings.vibrationEnabled,
+        'snoozeMinutes': settings.snoozeMinutes,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> updateFocusNotification({
+    required String title,
+    required int remainingSeconds,
+    required bool isRunning,
+    required NotificationSettings settings,
+  }) async {
+    if (!_isAndroid) return;
+    if (!settings.masterEnabled || !settings.focusAlertsEnabled) {
+      await cancelFocusNotification();
+      return;
+    }
+    final mins = (remainingSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (remainingSeconds % 60).toString().padLeft(2, '0');
+    try {
+      await _channel.invokeMethod<void>('updateFocusNotification', {
+        'title': title,
+        'timeText': '$mins:$secs',
+        'isRunning': isRunning,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> cancelFocusNotification() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('cancelFocusNotification');
+    } catch (_) {}
+  }
+
+  Future<void> showFocusAlert({
+    required String title,
+    required String body,
+    required NotificationSettings settings,
+  }) async {
+    if (!_isAndroid ||
+        !settings.masterEnabled ||
+        !settings.focusAlertsEnabled) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('showFocusAlert', {
+        'title': title,
+        'body': body,
+        'soundEnabled': settings.soundEnabled,
+        'vibrationEnabled': settings.vibrationEnabled,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> scheduleSnooze({
+    required String type,
+    required String itemId,
+    required String title,
+    required String body,
+    required int minutes,
+  }) async {
+    if (!_isAndroid) return;
+    final triggerAt = DateTime.now().add(Duration(minutes: minutes));
+    try {
+      await _channel.invokeMethod<void>('scheduleOneShot', {
+        'id': stableId('snooze|$type|$itemId'),
+        'type': type,
+        'itemId': itemId,
+        'title': title,
+        'body': body,
+        'triggerAtMillis': triggerAt.millisecondsSinceEpoch,
       });
     } catch (_) {}
   }
@@ -210,7 +375,8 @@ class NotificationService {
     if (!_listenerAttached) {
       _listenerAttached = true;
       _channel.setMethodCallHandler((call) async {
-        if (call.method == 'onNotificationTapped') {
+        if (call.method == 'onNotificationTapped' ||
+            call.method == 'onNotificationAction') {
           final args = call.arguments as Map<dynamic, dynamic>?;
           final payload = _parsePayload(args);
           if (payload != null) {
@@ -227,6 +393,23 @@ class NotificationService {
       if (payload != null) {
         _onTap?.call(payload);
       }
+      await drainPendingActions();
+    } catch (_) {}
+  }
+
+  Future<void> drainPendingActions() async {
+    if (!_isAndroid || _onTap == null) return;
+    try {
+      final list = await _channel.invokeListMethod<Map<Object?, Object?>>(
+        'getPendingActions',
+      );
+      if (list == null) return;
+      for (final raw in list) {
+        final payload = _parsePayload(raw);
+        if (payload != null) {
+          _onTap?.call(payload);
+        }
+      }
     } catch (_) {}
   }
 
@@ -235,6 +418,12 @@ class NotificationService {
     final type = map['type']?.toString() ?? '';
     final itemId = map['itemId']?.toString() ?? '';
     if (type.isEmpty || itemId.isEmpty) return null;
-    return NotificationTapPayload(type: type, itemId: itemId);
+    return NotificationTapPayload(
+      type: type,
+      itemId: itemId,
+      action: map['action']?.toString(),
+      title: map['title']?.toString(),
+      body: map['body']?.toString(),
+    );
   }
 }

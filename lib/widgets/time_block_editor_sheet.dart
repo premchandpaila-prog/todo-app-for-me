@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
 import '../theme/vesper_theme.dart';
+import 'event_color_picker.dart';
+import 'reminder_picker_sheet.dart';
 
 Future<void> showTimeBlockEditorSheet({
   required BuildContext context,
@@ -12,6 +14,7 @@ Future<void> showTimeBlockEditorSheet({
   TimeBlock? existingBlock,
   int? initialStartMinutes,
   int? initialDurationMinutes,
+  TodoTask? initialLinkedTask,
   ValueChanged<TimeBlock>? onStartFocus,
 }) {
   return showModalBottomSheet<void>(
@@ -24,6 +27,7 @@ Future<void> showTimeBlockEditorSheet({
       existingBlock: existingBlock,
       initialStartMinutes: initialStartMinutes,
       initialDurationMinutes: initialDurationMinutes,
+      initialLinkedTask: initialLinkedTask,
       onStartFocus: onStartFocus,
     ),
   );
@@ -36,6 +40,7 @@ class _TimeBlockEditorSheet extends StatefulWidget {
     this.existingBlock,
     this.initialStartMinutes,
     this.initialDurationMinutes,
+    this.initialLinkedTask,
     this.onStartFocus,
   });
 
@@ -44,6 +49,7 @@ class _TimeBlockEditorSheet extends StatefulWidget {
   final TimeBlock? existingBlock;
   final int? initialStartMinutes;
   final int? initialDurationMinutes;
+  final TodoTask? initialLinkedTask;
   final ValueChanged<TimeBlock>? onStartFocus;
 
   @override
@@ -60,6 +66,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   late int _startMinutes;
   late int _durationMinutes;
   late String _categoryId;
+  String? _colorHex;
   String? _linkedTaskId;
   int? _reminderMinutesBefore;
   late RecurrenceRule _recurrence;
@@ -67,15 +74,6 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   bool _titleError = false;
 
   static const List<int> _quickDurations = <int>[15, 30, 45, 60, 90, 120];
-  static const List<int?> _reminderOptions = <int?>[
-    null,
-    0,
-    5,
-    10,
-    15,
-    30,
-    60,
-  ];
 
   bool get _isEditing => widget.existingBlock != null;
   int get _maxDurationMinutes =>
@@ -86,7 +84,8 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
   void initState() {
     super.initState();
     final b = widget.existingBlock;
-    _titleCtrl = TextEditingController(text: b?.title ?? '');
+    final linkedInit = b == null ? widget.initialLinkedTask : null;
+    _titleCtrl = TextEditingController(text: b?.title ?? linkedInit?.title ?? '');
     _notesCtrl = TextEditingController(text: b?.notes ?? '');
     _date = b != null
         ? DateTime(b.date.year, b.date.month, b.date.day)
@@ -122,11 +121,15 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     _showCustomDuration = _isCustomDuration;
 
     _categoryId = b?.categoryId ??
+        linkedInit?.categoryId ??
         (widget.store.categories.isNotEmpty
             ? widget.store.categories.first.id
             : 'work');
-    _linkedTaskId = b?.taskId;
-    _reminderMinutesBefore = b != null ? b.reminderMinutesBefore : 10;
+    _colorHex = b?.colorHex ?? linkedInit?.colorHex;
+    _linkedTaskId = b?.taskId ?? linkedInit?.id;
+    _reminderMinutesBefore = b != null
+        ? b.reminderMinutesBefore
+        : (linkedInit?.reminderMinutesBefore ?? 10);
     _recurrence = b?.recurrence ?? RecurrenceRule.none;
   }
 
@@ -171,13 +174,6 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
     setState(() {
       _durationMinutes = total;
     });
-  }
-
-  String _reminderOptionLabel(int? minutes) {
-    if (minutes == null) return 'None';
-    if (minutes == 0) return 'At start';
-    if (minutes < 60) return '${minutes}m';
-    return '1h';
   }
 
   Future<void> _pickDate() async {
@@ -357,6 +353,13 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
                               _titleCtrl.text = task.title;
                             }
                             _categoryId = task.categoryId;
+                            if (task.colorHex != null) {
+                              _colorHex = task.colorHex;
+                            }
+                            if (task.reminderMinutesBefore != null) {
+                              _reminderMinutesBefore =
+                                  task.reminderMinutesBefore;
+                            }
                           });
                           Navigator.of(ctx).pop();
                         },
@@ -440,6 +443,8 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
         startMinutes: _startMinutes,
         durationMinutes: _durationMinutes,
         categoryId: _categoryId,
+        colorHex: _colorHex,
+        clearColor: _colorHex == null,
         taskId: _linkedTaskId,
         clearTaskId: _linkedTaskId == null,
         reminderMinutesBefore: _reminderMinutesBefore,
@@ -455,6 +460,7 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
         startMinutes: _startMinutes,
         durationMinutes: _durationMinutes,
         categoryId: _categoryId,
+        colorHex: _colorHex,
         taskId: _linkedTaskId,
         reminderMinutesBefore: _reminderMinutesBefore,
         recurrence: _recurrence,
@@ -1107,6 +1113,17 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
 
               const SizedBox(height: 18),
 
+              // Event Colour Section
+              Text('EVENT COLOUR', style: VesperText.label(size: 10.5)),
+              const SizedBox(height: 10),
+              EventColorPicker(
+                selectedColorHex: _colorHex,
+                fallbackColor: widget.store.categoryById(_categoryId).color,
+                onChanged: (hex) => setState(() => _colorHex = hex),
+              ),
+
+              const SizedBox(height: 18),
+
               // Recurrence Section
               Text('REPEAT', style: VesperText.label(size: 10.5)),
               const SizedBox(height: 10),
@@ -1162,67 +1179,10 @@ class _TimeBlockEditorSheetState extends State<_TimeBlockEditorSheet> {
               // Reminder Section
               Text('REMINDER', style: VesperText.label(size: 10.5)),
               const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _reminderOptions.map((mins) {
-                    final selected = _reminderMinutesBefore == mins;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _reminderMinutesBefore = mins);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? VesperColors.amberSoftStrong
-                                : VesperColors.surfaceElevated,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: selected
-                                  ? VesperColors.amber.withValues(alpha: 0.5)
-                                  : VesperColors.hairline,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (mins != null) ...[
-                                Icon(
-                                  Icons.notifications_none_rounded,
-                                  size: 13.5,
-                                  color: selected
-                                      ? VesperColors.amberLight
-                                      : VesperColors.textTertiary,
-                                ),
-                                const SizedBox(width: 5),
-                              ],
-                              Text(
-                                _reminderOptionLabel(mins),
-                                style: VesperText.sans(
-                                  size: 12,
-                                  weight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: selected
-                                      ? VesperColors.amberLight
-                                      : VesperColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
+              ReminderSelector(
+                selectedMinutes: _reminderMinutesBefore,
+                onChanged: (mins) =>
+                    setState(() => _reminderMinutesBefore = mins),
               ),
 
               const SizedBox(height: 22),

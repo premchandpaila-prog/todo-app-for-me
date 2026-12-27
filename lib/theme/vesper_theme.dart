@@ -67,6 +67,22 @@ class VesperColors {
     Color(0xFF90AB75), // Olive
   ];
 
+  /// Vibrant, harmonious palette for Timeline event & task colour coding.
+  static const List<Color> eventPalette = <Color>[
+    Color(0xFF4F9CF9), // Blue
+    Color(0xFF9B7BF7), // Purple
+    Color(0xFF4CC38A), // Green
+    Color(0xFFF59E42), // Orange
+    Color(0xFFF06EAA), // Pink
+    Color(0xFF38BFD8), // Cyan
+    Color(0xFFE8C547), // Yellow
+    amber, // Lime
+  ];
+
+  static Color darkerAccent(Color base, [double amount = 0.22]) {
+    return Color.lerp(base, Colors.black, amount) ?? base;
+  }
+
   static String colorToHex(Color color) {
     final argb = color.toARGB32();
     return '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
