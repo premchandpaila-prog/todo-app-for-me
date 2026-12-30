@@ -50,6 +50,7 @@ object NotificationScheduler {
     const val FOCUS_ALERT_ID = 900002
     const val TEST_NOTIF_ID = 900003
     const val TEST_ONE_MIN_NOTIF_ID = 900004
+    const val FOCUS_ALARM_ID = 900005
 
     const val EXTRA_NOTIF_ID = "vesper_notif_id"
     const val EXTRA_NOTIF_TYPE = "vesper_notif_type"
@@ -542,7 +543,8 @@ object NotificationScheduler {
         context: Context,
         title: String,
         timeText: String,
-        isRunning: Boolean
+        isRunning: Boolean,
+        endTimeMillis: Long = 0L
     ) {
         ensureChannels(context)
         val tapIntent = Intent(context, MainActivity::class.java).apply {
@@ -559,11 +561,15 @@ object NotificationScheduler {
 
         val toggleAction = if (isRunning) ACTION_FOCUS_PAUSE else ACTION_FOCUS_RESUME
         val toggleLabel = if (isRunning) "Pause" else "Resume"
+        val toggleRequestCode = if (isRunning) FOCUS_NOTIF_ID + 10 else FOCUS_NOTIF_ID + 12
 
+        val useChronometer = isRunning && endTimeMillis > System.currentTimeMillis()
         val builder = NotificationCompat.Builder(context, CHANNEL_FOCUS_LIVE)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(if (isRunning) "$timeText remaining" else "$timeText · Paused")
+            .setContentText(
+                if (isRunning) "Focus timer active" else "$timeText · Paused"
+            )
             .setColor(0xFFD5FA65.toInt())
             .setOngoing(isRunning)
             .setOnlyAlertOnce(true)
@@ -571,34 +577,46 @@ object NotificationScheduler {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
-            .addAction(
-                0,
-                toggleLabel,
-                actionPendingIntent(
-                    context,
-                    notifId = FOCUS_NOTIF_ID,
-                    requestCode = FOCUS_NOTIF_ID + 10,
-                    type = "focus",
-                    itemId = "active",
-                    action = toggleAction,
-                    title = title,
-                    body = ""
-                )
+
+        if (useChronometer) {
+            builder.setWhen(endTimeMillis)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                builder.setChronometerCountDown(true)
+            }
+        } else {
+            builder.setShowWhen(false)
+                .setUsesChronometer(false)
+        }
+
+        builder.addAction(
+            0,
+            toggleLabel,
+            actionPendingIntent(
+                context,
+                notifId = FOCUS_NOTIF_ID,
+                requestCode = toggleRequestCode,
+                type = "focus",
+                itemId = "active",
+                action = toggleAction,
+                title = title,
+                body = ""
             )
-            .addAction(
-                0,
-                "End",
-                actionPendingIntent(
-                    context,
-                    notifId = FOCUS_NOTIF_ID,
-                    requestCode = FOCUS_NOTIF_ID + 11,
-                    type = "focus",
-                    itemId = "active",
-                    action = ACTION_FOCUS_END,
-                    title = title,
-                    body = ""
-                )
+        ).addAction(
+            0,
+            "End",
+            actionPendingIntent(
+                context,
+                notifId = FOCUS_NOTIF_ID,
+                requestCode = FOCUS_NOTIF_ID + 11,
+                type = "focus",
+                itemId = "active",
+                action = ACTION_FOCUS_END,
+                title = title,
+                body = ""
             )
+        )
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(FOCUS_NOTIF_ID, builder.build())
@@ -607,6 +625,63 @@ object NotificationScheduler {
     fun cancelFocusNotification(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(FOCUS_NOTIF_ID)
+        clearPendingFocusActions(context)
+    }
+
+    fun scheduleFocusCompleteAlarm(
+        context: Context,
+        triggerAtMillis: Long,
+        title: String,
+        body: String,
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean,
+        soundType: String = "default"
+    ) {
+        ensureChannels(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_SOUND_ENABLED, soundEnabled)
+            .putBoolean(KEY_VIBRATION_ENABLED, vibrationEnabled)
+            .putString(KEY_SOUND_TYPE, soundType)
+            .apply()
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        cancelAlarm(context, alarmManager, FOCUS_ALARM_ID)
+        scheduleAlarm(
+            context = context,
+            alarmManager = alarmManager,
+            id = FOCUS_ALARM_ID,
+            type = "focus_alert",
+            itemId = "complete",
+            title = title,
+            body = body,
+            triggerAtMillis = triggerAtMillis,
+            overdueKey = ""
+        )
+    }
+
+    fun cancelFocusCompleteAlarm(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        cancelAlarm(context, alarmManager, FOCUS_ALARM_ID)
+    }
+
+    private fun clearPendingFocusActions(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_PENDING_ACTIONS, "[]") ?: "[]"
+        val array = JSONArray(raw)
+        if (array.length() == 0) return
+        val kept = JSONArray()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val act = obj.optString("action", "")
+            if (act != ACTION_FOCUS_PAUSE &&
+                act != ACTION_FOCUS_RESUME &&
+                act != ACTION_FOCUS_END
+            ) {
+                kept.put(obj)
+            }
+        }
+        prefs.edit().putString(KEY_PENDING_ACTIONS, kept.toString()).apply()
     }
 
     fun showFocusAlert(
@@ -677,6 +752,24 @@ object NotificationScheduler {
         if (id == -1) return
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val soundEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, true)
+        val vibrationEnabled = prefs.getBoolean(KEY_VIBRATION_ENABLED, true)
+        val soundType = prefs.getString(KEY_SOUND_TYPE, "default") ?: "default"
+
+        // Clean focus completion alert (cancel live countdown, no task actions)
+        if (type == "focus_alert") {
+            cancelFocusNotification(context)
+            showFocusAlert(
+                context = context,
+                title = title,
+                body = body,
+                soundEnabled = soundEnabled,
+                vibrationEnabled = vibrationEnabled,
+                soundType = soundType
+            )
+            return
+        }
+
         if (type == "overdue" && overdueKey.isNotEmpty()) {
             val delivered =
                 (prefs.getStringSet(KEY_DELIVERED_OVERDUE, emptySet()) ?: emptySet()).toMutableSet()
@@ -707,9 +800,6 @@ object NotificationScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val soundEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, true)
-        val vibrationEnabled = prefs.getBoolean(KEY_VIBRATION_ENABLED, true)
-        val soundType = prefs.getString(KEY_SOUND_TYPE, "default") ?: "default"
         val channelId = resolveChannelId(type, soundEnabled, soundType)
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -726,22 +816,23 @@ object NotificationScheduler {
 
         applyAlertStyle(builder, soundEnabled, vibrationEnabled, soundType)
 
-        // Pass the REAL notification id (not requestCode) so cancelling works reliably!
+        // Mask request codes to prevent Int overflow when deriving action codes
+        val baseCode = id and 0x1fffffff
         builder.addAction(
             0,
             "Mark Done",
-            actionPendingIntent(context, id, id + 1, type, itemId, ACTION_MARK_DONE, title, body)
+            actionPendingIntent(context, id, baseCode + 1, type, itemId, ACTION_MARK_DONE, title, body)
         )
         builder.addAction(
             0,
             "Snooze",
-            actionPendingIntent(context, id, id + 2, type, itemId, ACTION_SNOOZE, title, body)
+            actionPendingIntent(context, id, baseCode + 2, type, itemId, ACTION_SNOOZE, title, body)
         )
         if (type == "timeline" || type == "task" || type == "overdue") {
             builder.addAction(
                 0,
                 "Start Focus",
-                actionPendingIntent(context, id, id + 3, type, itemId, ACTION_START_FOCUS, title, body, openApp = true)
+                actionPendingIntent(context, id, baseCode + 3, type, itemId, ACTION_START_FOCUS, title, body, openApp = true)
             )
         }
 
@@ -764,15 +855,21 @@ object NotificationScheduler {
         }
         if (action == ACTION_FOCUS_END) {
             nm.cancel(FOCUS_NOTIF_ID)
+            cancelFocusCompleteAlarm(context)
+            clearPendingFocusActions(context)
+        }
+        if (action == ACTION_FOCUS_PAUSE) {
+            cancelFocusCompleteAlarm(context)
         }
 
         if (action == ACTION_SNOOZE) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val snoozeMins = prefs.getInt(KEY_SNOOZE_MINUTES, 10).coerceIn(1, 120)
             val triggerAt = System.currentTimeMillis() + snoozeMins * 60_000L
+            val safeId = ((notifId.takeIf { it != -1 } ?: 50000) and 0x1fffffff) + 77
             scheduleOneShot(
                 context = context,
-                id = (notifId.takeIf { it != -1 } ?: 50000) + 77,
+                id = safeId,
                 type = type,
                 itemId = itemId,
                 title = title,
@@ -794,6 +891,13 @@ object NotificationScheduler {
         if (callback != null) {
             callback.invoke(payload)
         } else {
+            // Avoid accumulating stale focus toggles while process is dead
+            if (action == ACTION_FOCUS_PAUSE ||
+                action == ACTION_FOCUS_RESUME ||
+                action == ACTION_FOCUS_END
+            ) {
+                clearPendingFocusActions(context)
+            }
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val queue = JSONArray(prefs.getString(KEY_PENDING_ACTIONS, "[]") ?: "[]")
             queue.put(JSONObject(payload))

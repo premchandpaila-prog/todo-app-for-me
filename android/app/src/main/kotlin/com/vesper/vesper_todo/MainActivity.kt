@@ -198,16 +198,42 @@ class MainActivity : FlutterActivity() {
                         val title = call.argument<String>("title") ?: "Deep Focus"
                         val timeText = call.argument<String>("timeText") ?: "25:00"
                         val isRunning = call.argument<Boolean>("isRunning") ?: false
+                        val endTimeMillis = call.argument<Number>("endTimeMillis")?.toLong() ?: 0L
                         NotificationScheduler.updateFocusNotification(
                             this,
                             title,
                             timeText,
-                            isRunning
+                            isRunning,
+                            endTimeMillis
                         )
                         result.success(true)
                     }
                     "cancelFocusNotification" -> {
                         NotificationScheduler.cancelFocusNotification(this)
+                        result.success(true)
+                    }
+                    "scheduleFocusCompleteAlarm" -> {
+                        val triggerAt = call.argument<Number>("triggerAtMillis")?.toLong() ?: 0L
+                        val title = call.argument<String>("title") ?: "Focus session complete"
+                        val body = call.argument<String>("body") ?: ""
+                        val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                        val vibrationEnabled = call.argument<Boolean>("vibrationEnabled") ?: true
+                        val soundType = call.argument<String>("soundType") ?: "default"
+                        if (triggerAt > 0L) {
+                            NotificationScheduler.scheduleFocusCompleteAlarm(
+                                this,
+                                triggerAt,
+                                title,
+                                body,
+                                soundEnabled,
+                                vibrationEnabled,
+                                soundType
+                            )
+                        }
+                        result.success(true)
+                    }
+                    "cancelFocusCompleteAlarm" -> {
+                        NotificationScheduler.cancelFocusCompleteAlarm(this)
                         result.success(true)
                     }
                     "showFocusAlert" -> {

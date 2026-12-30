@@ -510,6 +510,7 @@ class NotificationService {
     required int remainingSeconds,
     required bool isRunning,
     required NotificationSettings settings,
+    int? endTimeMillis,
   }) async {
     if (!_isAndroid) return;
     if (!settings.masterEnabled || !settings.focusAlertsEnabled) {
@@ -523,6 +524,7 @@ class NotificationService {
         'title': title,
         'timeText': '$mins:$secs',
         'isRunning': isRunning,
+        'endTimeMillis': endTimeMillis ?? 0,
       });
     } catch (_) {}
   }
@@ -531,6 +533,36 @@ class NotificationService {
     if (!_isAndroid) return;
     try {
       await _channel.invokeMethod<void>('cancelFocusNotification');
+    } catch (_) {}
+  }
+
+  Future<void> scheduleFocusCompleteAlarm({
+    required int triggerAtMillis,
+    required String title,
+    required String body,
+    required NotificationSettings settings,
+  }) async {
+    if (!_isAndroid ||
+        !settings.masterEnabled ||
+        !settings.focusAlertsEnabled) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('scheduleFocusCompleteAlarm', {
+        'triggerAtMillis': triggerAtMillis,
+        'title': title,
+        'body': body,
+        'soundEnabled': settings.soundEnabled,
+        'vibrationEnabled': settings.vibrationEnabled,
+        'soundType': settings.soundType,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> cancelFocusCompleteAlarm() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('cancelFocusCompleteAlarm');
     } catch (_) {}
   }
 

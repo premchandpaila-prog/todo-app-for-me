@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vesper_todo/data/vesper_store.dart';
 import 'package:vesper_todo/main.dart';
 import 'package:vesper_todo/models/todo_models.dart';
+import 'package:vesper_todo/screens/focus_screen.dart';
 import 'package:vesper_todo/services/notification_service.dart';
 import 'package:vesper_todo/services/update_service.dart';
 import 'package:vesper_todo/theme/vesper_theme.dart';
@@ -1019,4 +1020,99 @@ void main() {
     expect(dropdownValue, 'personal');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('FocusScreen uses native chronometer without per-second notify spam and manages completion alarm',
+      (WidgetTester tester) async {
+    final store = VesperStore();
+    await store.init();
+    final fakeNotif = _FakeFocusNotificationService();
+    final focusKey = GlobalKey<FocusScreenState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: VesperTheme.dark(),
+        home: Scaffold(
+          body: FocusScreen(
+            key: focusKey,
+            store: store,
+            notificationService: fakeNotif,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Start focus timer -> 1 live notification update + 1 native alarm scheduled
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.pump();
+    expect(fakeNotif.liveUpdates, 1);
+    expect(fakeNotif.lastEndTimeMillis, isNotNull);
+    expect(fakeNotif.alarmsScheduled, 1);
+
+    // Advance 5 seconds -> ZERO extra notify spam calls!
+    await tester.pump(const Duration(seconds: 5));
+    expect(fakeNotif.liveUpdates, 1);
+
+    // External pause cancels completion alarm & updates notification once
+    focusKey.currentState!.handleExternalAction('focus_pause');
+    await tester.pump();
+    expect(fakeNotif.liveUpdates, 2);
+    expect(fakeNotif.alarmsCanceled, 1);
+    expect(fakeNotif.lastIsRunning, isFalse);
+
+    // External resume re-schedules alarm & updates notification once
+    focusKey.currentState!.handleExternalAction('focus_resume');
+    await tester.pump();
+    expect(fakeNotif.liveUpdates, 3);
+    expect(fakeNotif.alarmsScheduled, 2);
+    expect(fakeNotif.lastIsRunning, isTrue);
+
+    // External end cancels both alarm and notification
+    focusKey.currentState!.handleExternalAction('focus_end');
+    await tester.pump();
+    expect(fakeNotif.alarmsCanceled, 2);
+    expect(fakeNotif.liveCanceled, 1);
+  });
+}
+
+class _FakeFocusNotificationService extends NotificationService {
+  int liveUpdates = 0;
+  int liveCanceled = 0;
+  int alarmsScheduled = 0;
+  int alarmsCanceled = 0;
+  bool? lastIsRunning;
+  int? lastEndTimeMillis;
+
+  @override
+  Future<void> updateFocusNotification({
+    required String title,
+    required int remainingSeconds,
+    required bool isRunning,
+    required NotificationSettings settings,
+    int? endTimeMillis,
+  }) async {
+    liveUpdates += 1;
+    lastIsRunning = isRunning;
+    lastEndTimeMillis = endTimeMillis;
+  }
+
+  @override
+  Future<void> cancelFocusNotification() async {
+    liveCanceled += 1;
+  }
+
+  @override
+  Future<void> scheduleFocusCompleteAlarm({
+    required int triggerAtMillis,
+    required String title,
+    required String body,
+    required NotificationSettings settings,
+  }) async {
+    alarmsScheduled += 1;
+  }
+
+  @override
+  Future<void> cancelFocusCompleteAlarm() async {
+    alarmsCanceled += 1;
+  }
 }

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../data/vesper_store.dart';
 import '../models/todo_models.dart';
 import '../services/notification_service.dart';
@@ -50,34 +52,154 @@ class FocusScreen extends StatefulWidget {
   State<FocusScreen> createState() => FocusScreenState();
 }
 
-class FocusScreenState extends State<FocusScreen> {
+class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
+  static const String _timerStateKey = 'vesper_focus_timer_state_v1';
+
   FocusMode _mode = FocusMode.focus;
   Timer? _timer;
   bool _isRunning = false;
+  bool _completingPhase = false;
   late int _totalSeconds;
   late int _remainingSeconds;
+  DateTime? _targetEndTime;
   int _completedCycleCount = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _totalSeconds = _durationForMode(_mode);
     _remainingSeconds = _totalSeconds;
+    _restoreTimerState();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    widget.notificationService?.cancelFocusNotification();
+    WidgetsBinding.instance.removeObserver(this);
+    // Intentionally do NOT cancel the live notification or native completion alarm here:
+    // if Flutter rebuilds or disposes the view, an active focus session keeps running.
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _reconcileWallClock(fromResume: true);
+    }
+  }
+
+  Future<void> _persistTimerState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = <String, dynamic>{
+        'mode': _mode.name,
+        'isRunning': _isRunning,
+        'totalSeconds': _totalSeconds,
+        'remainingSeconds': _remainingSeconds,
+        'targetEndTimeMillis': _targetEndTime?.millisecondsSinceEpoch,
+        'completedCycleCount': _completedCycleCount,
+      };
+      await prefs.setString(_timerStateKey, jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  Future<void> _clearTimerState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_timerStateKey);
+    } catch (_) {}
+  }
+
+  Future<void> _restoreTimerState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_timerStateKey);
+      if (raw == null || raw.isEmpty || !mounted) return;
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final modeName = map['mode'] as String?;
+      final restoredMode = FocusMode.values.firstWhere(
+        (m) => m.name == modeName,
+        orElse: () => FocusMode.focus,
+      );
+      final isRunning = map['isRunning'] == true;
+      final totalSeconds =
+          (map['totalSeconds'] as num?)?.toInt() ?? _durationForMode(restoredMode);
+      final savedRemaining =
+          (map['remainingSeconds'] as num?)?.toInt() ?? totalSeconds;
+      final endMillis = (map['targetEndTimeMillis'] as num?)?.toInt();
+      final cycleCount = (map['completedCycleCount'] as num?)?.toInt() ?? 0;
+
+      if (!mounted) return;
+      setState(() {
+        _mode = restoredMode;
+        _totalSeconds = totalSeconds.clamp(60, 12 * 3600);
+        _completedCycleCount = cycleCount;
+        if (isRunning && endMillis != null) {
+          _targetEndTime = DateTime.fromMillisecondsSinceEpoch(endMillis);
+          final left = _computeRemainingSeconds(_targetEndTime!);
+          _remainingSeconds = left;
+          _isRunning = left > 0;
+        } else {
+          _targetEndTime = null;
+          _remainingSeconds = savedRemaining.clamp(0, _totalSeconds);
+          _isRunning = false;
+        }
+      });
+
+      if (isRunning && endMillis != null) {
+        if (_remainingSeconds <= 0) {
+          final elapsedPastEnd = DateTime.now().difference(_targetEndTime!);
+          await _onPhaseComplete(
+            suppressNativeAlert: elapsedPastEnd > const Duration(seconds: 3),
+          );
+        } else {
+          _startUiTicker();
+          _syncLiveNotification();
+        }
+      }
+    } catch (_) {}
+  }
+
+  int _computeRemainingSeconds(DateTime endTime) {
+    final diffMs = endTime.difference(DateTime.now()).inMilliseconds;
+    if (diffMs <= 0) return 0;
+    return (diffMs / 1000.0).ceil();
+  }
+
+  void _startUiTicker() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || !_isRunning || _targetEndTime == null) {
+        timer.cancel();
+        return;
+      }
+      _reconcileWallClock(fromResume: false);
+    });
+  }
+
+  void _reconcileWallClock({required bool fromResume}) {
+    if (!_isRunning || _targetEndTime == null || _completingPhase) return;
+    final left = _computeRemainingSeconds(_targetEndTime!);
+    if (left <= 0) {
+      _timer?.cancel();
+      final pastEnd = DateTime.now().difference(_targetEndTime!);
+      _onPhaseComplete(
+        suppressNativeAlert: fromResume && pastEnd > const Duration(seconds: 3),
+      );
+      return;
+    }
+    if (left != _remainingSeconds && mounted) {
+      setState(() => _remainingSeconds = left);
+    }
   }
 
   void handleExternalAction(String action) {
     if (!mounted) return;
     if (action == 'focus_pause' && _isRunning) {
-      _toggleTimer();
-    } else if (action == 'focus_resume' && !_isRunning) {
-      _toggleTimer();
+      _pauseTimer();
+    } else if (action == 'focus_resume' && !_isRunning && _remainingSeconds > 0) {
+      _startOrResumeTimer();
     } else if (action == 'focus_end') {
       _resetTimer();
     }
@@ -97,6 +219,22 @@ class FocusScreenState extends State<FocusScreen> {
       remainingSeconds: _remainingSeconds,
       isRunning: _isRunning,
       settings: widget.store.notificationSettings,
+      endTimeMillis: _targetEndTime?.millisecondsSinceEpoch,
+    );
+  }
+
+  void _scheduleCompletionAlarm() {
+    final endTime = _targetEndTime;
+    if (endTime == null) return;
+    final mins = (_totalSeconds / 60).round();
+    final isFocus = _mode == FocusMode.focus;
+    widget.notificationService?.scheduleFocusCompleteAlarm(
+      triggerAtMillis: endTime.millisecondsSinceEpoch,
+      title: isFocus ? 'Focus session complete' : 'Break complete',
+      body: isFocus
+          ? '$mins min logged · Ready for a break.'
+          : 'Ready for your next focus session.',
+      settings: widget.store.notificationSettings,
     );
   }
 
@@ -114,87 +252,124 @@ class FocusScreenState extends State<FocusScreen> {
   void _switchMode(FocusMode next) {
     HapticFeedback.selectionClick();
     _timer?.cancel();
+    widget.notificationService?.cancelFocusCompleteAlarm();
     widget.notificationService?.cancelFocusNotification();
     setState(() {
       _mode = next;
       _isRunning = false;
+      _targetEndTime = null;
       _totalSeconds = _durationForMode(next);
       _remainingSeconds = _totalSeconds;
     });
+    _clearTimerState();
+  }
+
+  void _pauseTimer() {
+    _timer?.cancel();
+    final left = _targetEndTime != null
+        ? _computeRemainingSeconds(_targetEndTime!)
+        : _remainingSeconds;
+    setState(() {
+      _isRunning = false;
+      _remainingSeconds = left.clamp(0, _totalSeconds);
+      _targetEndTime = null;
+    });
+    widget.notificationService?.cancelFocusCompleteAlarm();
+    _syncLiveNotification();
+    _persistTimerState();
+  }
+
+  void _startOrResumeTimer() {
+    final startSeconds =
+        _remainingSeconds > 0 ? _remainingSeconds : _durationForMode(_mode);
+    final endTime = DateTime.now().add(Duration(seconds: startSeconds));
+    setState(() {
+      _isRunning = true;
+      _remainingSeconds = startSeconds;
+      _targetEndTime = endTime;
+    });
+    _scheduleCompletionAlarm();
+    _syncLiveNotification();
+    _persistTimerState();
+    _startUiTicker();
   }
 
   void _toggleTimer() {
     HapticFeedback.mediumImpact();
     if (_isRunning) {
-      _timer?.cancel();
-      setState(() => _isRunning = false);
-      _syncLiveNotification();
-      return;
+      _pauseTimer();
+    } else {
+      _startOrResumeTimer();
     }
-    setState(() => _isRunning = true);
-    _syncLiveNotification();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_remainingSeconds <= 1) {
-        timer.cancel();
-        _onPhaseComplete();
-      } else {
-        setState(() => _remainingSeconds -= 1);
-        _syncLiveNotification();
-      }
-    });
   }
 
   void _resetTimer() {
     HapticFeedback.lightImpact();
     _timer?.cancel();
+    widget.notificationService?.cancelFocusCompleteAlarm();
     widget.notificationService?.cancelFocusNotification();
     setState(() {
       _isRunning = false;
+      _targetEndTime = null;
       _totalSeconds = _durationForMode(_mode);
       _remainingSeconds = _totalSeconds;
     });
+    _clearTimerState();
   }
 
-  Future<void> _onPhaseComplete() async {
-    HapticFeedback.heavyImpact();
-    final finishedMode = _mode;
-    final linkedTask = widget.store.taskById(widget.store.activeFocusTaskId);
-    widget.notificationService?.cancelFocusNotification();
+  Future<void> _onPhaseComplete({bool suppressNativeAlert = false}) async {
+    if (_completingPhase) return;
+    _completingPhase = true;
+    try {
+      HapticFeedback.heavyImpact();
+      _timer?.cancel();
+      final finishedMode = _mode;
+      final linkedTask = widget.store.taskById(widget.store.activeFocusTaskId);
+      widget.notificationService?.cancelFocusCompleteAlarm();
+      widget.notificationService?.cancelFocusNotification();
+      await _clearTimerState();
 
-    if (finishedMode == FocusMode.focus) {
-      final mins = (_totalSeconds / 60).round();
-      await widget.store.recordFocusSession(
-        taskId: linkedTask?.id,
-        taskTitle: linkedTask?.title ?? 'Deep Focus',
-        durationMinutes: mins,
-      );
-      _completedCycleCount += 1;
-      widget.notificationService?.showFocusAlert(
-        title: 'Focus session complete',
-        body: '$mins min logged · Ready for a break.',
-        settings: widget.store.notificationSettings,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Session complete — $mins min logged')),
+      if (finishedMode == FocusMode.focus) {
+        final mins = (_totalSeconds / 60).round();
+        await widget.store.recordFocusSession(
+          taskId: linkedTask?.id,
+          taskTitle: linkedTask?.title ?? 'Deep Focus',
+          durationMinutes: mins,
         );
+        _completedCycleCount += 1;
+        if (!suppressNativeAlert) {
+          widget.notificationService?.showFocusAlert(
+            title: 'Focus session complete',
+            body: '$mins min logged · Ready for a break.',
+            settings: widget.store.notificationSettings,
+          );
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Session complete — $mins min logged')),
+          );
+        }
+        final nextMode = _completedCycleCount % 4 == 0
+            ? FocusMode.longBreak
+            : FocusMode.shortBreak;
+        if (mounted) _switchMode(nextMode);
+      } else {
+        if (!suppressNativeAlert) {
+          widget.notificationService?.showFocusAlert(
+            title: 'Break complete',
+            body: 'Ready for your next focus session.',
+            settings: widget.store.notificationSettings,
+          );
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Break complete — ready to focus')),
+          );
+          _switchMode(FocusMode.focus);
+        }
       }
-      final nextMode = _completedCycleCount % 4 == 0
-          ? FocusMode.longBreak
-          : FocusMode.shortBreak;
-      if (mounted) _switchMode(nextMode);
-    } else {
-      widget.notificationService?.showFocusAlert(
-        title: 'Break complete',
-        body: 'Ready for your next focus session.',
-        settings: widget.store.notificationSettings,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Break complete — ready to focus')),
-        );
-        _switchMode(FocusMode.focus);
-      }
+    } finally {
+      _completingPhase = false;
     }
   }
 
@@ -251,6 +426,9 @@ class FocusScreenState extends State<FocusScreen> {
                   TextButton(
                     onPressed: () {
                       widget.store.setActiveFocusTask(null);
+                      if (_isRunning || _remainingSeconds < _totalSeconds) {
+                        _syncLiveNotification();
+                      }
                       Navigator.of(ctx).pop();
                     },
                     child: Text(
@@ -296,6 +474,9 @@ class FocusScreenState extends State<FocusScreen> {
                         onTap: () {
                           HapticFeedback.selectionClick();
                           widget.store.setActiveFocusTask(t.id);
+                          if (_isRunning || _remainingSeconds < _totalSeconds) {
+                            _syncLiveNotification();
+                          }
                           Navigator.of(ctx).pop();
                         },
                         borderRadius: BorderRadius.circular(14),
