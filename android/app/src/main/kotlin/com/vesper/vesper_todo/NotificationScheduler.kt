@@ -563,12 +563,19 @@ object NotificationScheduler {
         val toggleLabel = if (isRunning) "Pause" else "Resume"
         val toggleRequestCode = if (isRunning) FOCUS_NOTIF_ID + 10 else FOCUS_NOTIF_ID + 12
 
-        val useChronometer = isRunning && endTimeMillis > System.currentTimeMillis()
+        val remainingMs = endTimeMillis - System.currentTimeMillis()
+        val useChronometer = isRunning && remainingMs > 0L
+        val lowerTitle = title.lowercase()
+        val activeText = if (lowerTitle.contains("break")) {
+            "Break in progress"
+        } else {
+            "Focus session active"
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_FOCUS_LIVE)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(
-                if (isRunning) "Focus timer active" else "$timeText · Paused"
+                if (isRunning) activeText else "$timeText · Paused"
             )
             .setColor(0xFFD5FA65.toInt())
             .setOngoing(isRunning)
@@ -582,6 +589,8 @@ object NotificationScheduler {
             builder.setWhen(endTimeMillis)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
+                // Auto-dismiss at 00:00 so Android's countdown chronometer never counts negative
+                .setTimeoutAfter(remainingMs)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 builder.setChronometerCountDown(true)
             }
@@ -647,17 +656,64 @@ object NotificationScheduler {
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         cancelAlarm(context, alarmManager, FOCUS_ALARM_ID)
-        scheduleAlarm(
-            context = context,
-            alarmManager = alarmManager,
-            id = FOCUS_ALARM_ID,
-            type = "focus_alert",
-            itemId = "complete",
-            title = title,
-            body = body,
-            triggerAtMillis = triggerAtMillis,
-            overdueKey = ""
+
+        val alarmIntent = Intent(context, NotificationAlarmReceiver::class.java).apply {
+            putExtra(EXTRA_NOTIF_ID, FOCUS_ALARM_ID)
+            putExtra(EXTRA_NOTIF_TYPE, "focus_alert")
+            putExtra(EXTRA_ITEM_ID, "complete")
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_BODY, body)
+            putExtra(EXTRA_OVERDUE_KEY, "")
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            FOCUS_ALARM_ID,
+            alarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val showIntent = PendingIntent.getActivity(
+            context,
+            FOCUS_ALARM_ID,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIF_TYPE, "focus")
+                putExtra(EXTRA_ITEM_ID, "complete")
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        try {
+            val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                alarmManager.canScheduleExactAlarms()
+            } else {
+                true
+            }
+            if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent),
+                    pendingIntent
+                )
+            } else if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
+        } catch (_: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pendingIntent
+            )
+        }
     }
 
     fun cancelFocusCompleteAlarm(context: Context) {

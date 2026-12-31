@@ -230,10 +230,10 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
     final isFocus = _mode == FocusMode.focus;
     widget.notificationService?.scheduleFocusCompleteAlarm(
       triggerAtMillis: endTime.millisecondsSinceEpoch,
-      title: isFocus ? 'Focus session complete' : 'Break complete',
+      title: isFocus ? "Time's up — take a break!" : 'Break is over — back to focus!',
       body: isFocus
-          ? '$mins min logged · Ready for a break.'
-          : 'Ready for your next focus session.',
+          ? '$mins min focus logged. Time to step away and recharge.'
+          : 'Ready to jump back into your next focus session?',
       settings: widget.store.notificationSettings,
     );
   }
@@ -339,14 +339,14 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
         _completedCycleCount += 1;
         if (!suppressNativeAlert) {
           widget.notificationService?.showFocusAlert(
-            title: 'Focus session complete',
-            body: '$mins min logged · Ready for a break.',
+            title: "Time's up — take a break!",
+            body: '$mins min focus logged. Time to step away and recharge.',
             settings: widget.store.notificationSettings,
           );
         }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Session complete — $mins min logged')),
+            SnackBar(content: Text("Time's up — $mins min logged. Take a break!")),
           );
         }
         final nextMode = _completedCycleCount % 4 == 0
@@ -356,14 +356,14 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
       } else {
         if (!suppressNativeAlert) {
           widget.notificationService?.showFocusAlert(
-            title: 'Break complete',
-            body: 'Ready for your next focus session.',
+            title: 'Break is over — back to focus!',
+            body: 'Ready to jump back into your next focus session?',
             settings: widget.store.notificationSettings,
           );
         }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Break complete — ready to focus')),
+            const SnackBar(content: Text('Break is over — back to focus!')),
           );
           _switchMode(FocusMode.focus);
         }
@@ -533,6 +533,118 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<int?> _promptCustomMinutes({
+    required BuildContext context,
+    required String title,
+    required int initialValue,
+    required int min,
+    required int max,
+  }) async {
+    final ctrl = TextEditingController(text: initialValue.toString());
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: VesperColors.surfaceElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: VesperColors.hairlineStrong),
+        ),
+        title: Text(
+          title,
+          style: VesperText.sans(
+            size: 16,
+            weight: FontWeight.w600,
+            color: VesperColors.textPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(3),
+          ],
+          style: VesperText.mono(size: 15, color: VesperColors.textPrimary),
+          decoration: InputDecoration(
+            labelText: 'Minutes ($min–$max)',
+            hintText: '$initialValue',
+          ),
+          onSubmitted: (_) {
+            final v = int.tryParse(ctrl.text.trim());
+            if (v != null && v >= min) {
+              Navigator.of(ctx).pop(v.clamp(min, max));
+            }
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: TextButton.styleFrom(
+              foregroundColor: VesperColors.textSecondary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final v = int.tryParse(ctrl.text.trim());
+              if (v != null && v >= min) {
+                Navigator.of(ctx).pop(v.clamp(min, max));
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: VesperColors.amber,
+              foregroundColor: const Color(0xFF171B10),
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Set'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return picked;
+  }
+
+  Future<void> _quickEditCurrentDuration() async {
+    if (_isRunning) return;
+    final currentMins = (_totalSeconds / 60).round().clamp(1, 240);
+    final maxMins = switch (_mode) {
+      FocusMode.focus => 240,
+      FocusMode.shortBreak => 60,
+      FocusMode.longBreak => 120,
+    };
+    final picked = await _promptCustomMinutes(
+      context: context,
+      title: 'Set ${_mode.label} duration',
+      initialValue: currentMins,
+      min: 1,
+      max: maxMins,
+    );
+    if (picked == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    switch (_mode) {
+      case FocusMode.focus:
+        await widget.store.updateFocusSettings(pomodoro: picked);
+      case FocusMode.shortBreak:
+        await widget.store.updateFocusSettings(shortBreak: picked);
+      case FocusMode.longBreak:
+        await widget.store.updateFocusSettings(longBreak: picked);
+    }
+    if (!mounted || _isRunning) return;
+    setState(() {
+      _totalSeconds = picked * 60;
+      _remainingSeconds = _totalSeconds;
+      _targetEndTime = null;
+    });
+  }
+
   Future<void> _openSettings() async {
     int focus = widget.store.pomodoroMinutes;
     int shortB = widget.store.shortBreakMinutes;
@@ -577,37 +689,85 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
                   letterSpacing: -0.3,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 4),
+              Text(
+                'Tap any number to type a custom duration.',
+                style: VesperText.sans(
+                  size: 12,
+                  color: VesperColors.textTertiary,
+                ),
+              ),
+              const SizedBox(height: 14),
               _DurationStepper(
                 label: 'Focus session',
                 value: focus,
                 unit: 'min',
-                onDec: () => setModalState(() => focus = (focus - 5).clamp(5, 90)),
-                onInc: () => setModalState(() => focus = (focus + 5).clamp(5, 90)),
+                onDec: () => setModalState(() => focus = (focus - 5).clamp(1, 240)),
+                onInc: () => setModalState(() => focus = (focus + 5).clamp(1, 240)),
+                onTapValue: () async {
+                  final v = await _promptCustomMinutes(
+                    context: ctx,
+                    title: 'Focus session',
+                    initialValue: focus,
+                    min: 1,
+                    max: 240,
+                  );
+                  if (v != null) setModalState(() => focus = v);
+                },
               ),
               const SizedBox(height: 10),
               _DurationStepper(
                 label: 'Short break',
                 value: shortB,
                 unit: 'min',
-                onDec: () => setModalState(() => shortB = (shortB - 1).clamp(1, 30)),
-                onInc: () => setModalState(() => shortB = (shortB + 1).clamp(1, 30)),
+                onDec: () => setModalState(() => shortB = (shortB - 1).clamp(1, 60)),
+                onInc: () => setModalState(() => shortB = (shortB + 1).clamp(1, 60)),
+                onTapValue: () async {
+                  final v = await _promptCustomMinutes(
+                    context: ctx,
+                    title: 'Short break',
+                    initialValue: shortB,
+                    min: 1,
+                    max: 60,
+                  );
+                  if (v != null) setModalState(() => shortB = v);
+                },
               ),
               const SizedBox(height: 10),
               _DurationStepper(
                 label: 'Long break',
                 value: longB,
                 unit: 'min',
-                onDec: () => setModalState(() => longB = (longB - 5).clamp(5, 45)),
-                onInc: () => setModalState(() => longB = (longB + 5).clamp(5, 45)),
+                onDec: () => setModalState(() => longB = (longB - 5).clamp(1, 120)),
+                onInc: () => setModalState(() => longB = (longB + 5).clamp(1, 120)),
+                onTapValue: () async {
+                  final v = await _promptCustomMinutes(
+                    context: ctx,
+                    title: 'Long break',
+                    initialValue: longB,
+                    min: 1,
+                    max: 120,
+                  );
+                  if (v != null) setModalState(() => longB = v);
+                },
               ),
               const SizedBox(height: 10),
               _DurationStepper(
                 label: 'Daily goal',
                 value: goal,
                 unit: 'min',
-                onDec: () => setModalState(() => goal = (goal - 15).clamp(30, 360)),
-                onInc: () => setModalState(() => goal = (goal + 15).clamp(30, 360)),
+                onDec: () => setModalState(() => goal = (goal - 15).clamp(5, 720)),
+                onInc: () => setModalState(() => goal = (goal + 15).clamp(5, 720)),
+                onTapValue: () async {
+                  final v = await _promptCustomMinutes(
+                    context: ctx,
+                    title: 'Daily goal',
+                    initialValue: goal,
+                    min: 5,
+                    max: 720,
+                  );
+                  if (v != null) setModalState(() => goal = v);
+                },
               ),
               const SizedBox(height: 22),
               SizedBox(
@@ -655,8 +815,9 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
   }
 
   String _formatClock(int totalSeconds) {
-    final mins = totalSeconds ~/ 60;
-    final secs = totalSeconds % 60;
+    final safe = totalSeconds < 0 ? 0 : totalSeconds;
+    final mins = safe ~/ 60;
+    final secs = safe % 60;
     return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
   }
 
@@ -772,14 +933,17 @@ class FocusScreenState extends State<FocusScreen> with WidgetsBindingObserver {
 
             SizedBox(height: MediaQuery.of(context).size.height < 740 ? 18 : 26),
 
-            // Chronograph Timer Dial
-            ChronographDial(
-              progress: elapsedRatio,
-              timeText: _formatClock(_remainingSeconds),
-              modeLabel: _mode.label,
-              isRunning: _isRunning,
-              accentColor: _mode.accent,
-              size: MediaQuery.of(context).size.height < 740 ? 228 : 264,
+            // Chronograph Timer Dial (tap when paused to set any custom duration)
+            GestureDetector(
+              onTap: _isRunning ? null : _quickEditCurrentDuration,
+              child: ChronographDial(
+                progress: elapsedRatio,
+                timeText: _formatClock(_remainingSeconds),
+                modeLabel: _mode.label,
+                isRunning: _isRunning,
+                accentColor: _mode.accent,
+                size: MediaQuery.of(context).size.height < 740 ? 228 : 264,
+              ),
             ),
 
             SizedBox(height: MediaQuery.of(context).size.height < 740 ? 16 : 22),
@@ -1100,6 +1264,7 @@ class _DurationStepper extends StatelessWidget {
     required this.unit,
     required this.onDec,
     required this.onInc,
+    this.onTapValue,
   });
 
   final String label;
@@ -1107,6 +1272,7 @@ class _DurationStepper extends StatelessWidget {
   final String unit;
   final VoidCallback onDec;
   final VoidCallback onInc;
+  final VoidCallback? onTapValue;
 
   @override
   Widget build(BuildContext context) {
@@ -1131,12 +1297,26 @@ class _DurationStepper extends StatelessWidget {
             icon: const Icon(Icons.remove_rounded,
                 size: 18, color: VesperColors.textSecondary),
           ),
-          SizedBox(
-            width: 58,
-            child: Text(
-              '$value $unit',
-              textAlign: TextAlign.center,
-              style: VesperText.mono(size: 13.5, color: VesperColors.amberLight),
+          InkWell(
+            onTap: onTapValue,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 68,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              decoration: onTapValue != null
+                  ? BoxDecoration(
+                      color: VesperColors.amberSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    )
+                  : null,
+              child: Text(
+                '$value $unit',
+                textAlign: TextAlign.center,
+                style: VesperText.mono(
+                  size: 13.5,
+                  color: VesperColors.amberLight,
+                ),
+              ),
             ),
           ),
           IconButton(
